@@ -4,7 +4,7 @@
 
 在 **AI-CHAT 2.1.1** 前端基础上演进的智能体平台：保留 **React + Vite** 前端，用 **Python FastAPI Harness** 替换了原来的 Node/Express 后端，并加入 Docker 沙箱、MongoDB 持久化、技能与 MCP 扩展、人工审批和产物交付。
 
-> **当前状态**：T0–T13、T15 与 T15.A1/A2 已完成并通过实机验收（真实 Docker、真实 MongoDB、真实模型浏览器验证）；T14 前端只差创建向导、独立轨迹页与 DevTools；T15.A3 已完成沙箱租约归属、每账号配额与 MCP 令牌加密（ADR-0029），剩余按用户目录与迁移演练。沙箱隔离已从「会话」推进到「会话 + 账号」。前端智能体体验是连贯的流式展示——思考 / 行动 / 观察活动条、分块稳定的 Markdown、输入框上方的人工审批卡、带防遮挡策略的产物预览。
+> **当前状态**：T0–T13、T15 与 T15.A1/A2 已完成并通过实机验收（真实 Docker、真实 MongoDB、真实模型浏览器验证）；T14 前端只剩 DevTools 事件流与每会话成本显示（创建向导与轨迹页已交付）；T15.A3 已完成沙箱租约归属、每账号配额与 MCP 令牌加密（ADR-0029），剩余按用户目录与迁移演练。沙箱隔离已从「会话」推进到「会话 + 账号」，HTTP 层的双账号隔离有 11 例自动化验收（`harness/tests/e2e/test_user_isolation.py`），真实双浏览器验收仍待做。前端智能体体验是连贯的流式展示——思考 / 行动 / 观察活动条、分块稳定的 Markdown、输入框上方的人工审批卡、带防遮挡策略的产物预览。
 > 原 `end/` 后端已于 2026-11 移除（[ADR-0033](docs/adr/0033-the-reference-tree-retires.md)），仓库里只剩一套可运行的 Python 运行时；需要对照旧实现时从移除前的提交取回。验收记录见 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)，待办见 [NOTES.md](NOTES.md)。
 
 ## 架构

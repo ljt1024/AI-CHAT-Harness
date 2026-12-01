@@ -47,7 +47,9 @@ async def service(tmp_path):
     store = MongoDBStore("", "test", client=AsyncMongoMockClient())
     gateway = ModelGateway()
     gateway.register("deepseek", CallsCommand())
-    settings = Settings(_env_file=None, admin_password=TEST_PASSWORD,
+    # `mcp_allow_private` is what lets the MCP isolation case register the local
+    # stub; the address gate itself is covered by its own tests.
+    settings = Settings(_env_file=None, admin_password=TEST_PASSWORD, mcp_allow_private=True,
                         agentforge_workspace=tmp_path, sandbox_warm_size=0)
     app = create_app(settings, store, gateway)
     async with app.router.lifespan_context(app):
@@ -244,6 +246,67 @@ async def test_a_cross_origin_write_is_refused(service):
         same = await client.post("/api/agents", json={"name": "Same", "tools": []},
                                  headers={"Origin": "http://test"})
         assert same.status_code == 201
+
+
+async def test_an_uploaded_file_does_not_cross_accounts(service):
+    """The blob lives on the same disk for everybody, so this is the door that matters.
+
+    An upload is allowed before the first run creates its session row (the reader
+    attaches a file while composing), which means the file id travels through a
+    window where no session exists to check against. Ownership has to hold on the
+    row itself, not on the session.
+    """
+    app, store, _ = service
+    async with client_for(app) as first:
+        uploaded = await first.post("/api/sessions/upload-a/files",
+                                    files={"file": ("note.txt", b"hello from A", "text/plain")})
+        assert uploaded.status_code == 201, uploaded.text
+        file_id = uploaded.json()["data"]["fileId"]
+
+        async with client_for(app) as second:
+            await login(second, SECOND_USER)
+            # A draft conversation has no session row yet, so this door answers 200
+            # for anyone -- and must therefore answer with nothing at all.
+            theirs = await second.get("/api/sessions/upload-a/files")
+            assert theirs.status_code in (200, 404), theirs.text
+            if theirs.status_code == 200:
+                assert theirs.json()["data"] == [], "A's file names must not leak into B's list"
+            # The file id is not a handle that skips the session check.
+            assert (await second.get(f"/api/files/{file_id}/download")).status_code == 404
+            assert (await second.delete(f"/api/sessions/upload-a/files/{file_id}")).status_code == 404
+
+        # A still has it: a refused stranger must not cost the owner anything.
+        assert (await first.get(f"/api/files/{file_id}/download")).status_code == 200
+        rows = await store.db.session_files.count_documents({"id": file_id})
+        assert rows == 1, "the stranger's delete must not have removed the row"
+
+
+async def test_an_mcp_server_and_its_token_stay_with_its_owner(service, mcp_service):
+    """A registered row carries a credential, so this one is worth explicit proof."""
+    app, store, _ = service
+    url, _workspace = mcp_service
+    async with client_for(app) as first:
+        created = await first.post("/api/mcp/servers", json={
+            "id": "private_feed", "url": url, "token": "sk-owned-by-a"})
+        assert created.status_code == 201, created.text
+        mine = [server["id"] for server in (await first.get("/api/mcp/servers")).json()["data"]]
+        assert "private_feed" in mine, "the owner must still see the row it just wrote"
+
+        async with client_for(app) as second:
+            await login(second, SECOND_USER)
+            listed = (await second.get("/api/mcp/servers")).json()["data"]
+            assert "private_feed" not in [server["id"] for server in listed]
+            # The id is guessable by design (it names a service), so every write
+            # path has to answer 404 rather than act on somebody else's row.
+            assert (await second.delete("/api/mcp/servers/private_feed")).status_code == 404
+            assert (await second.patch("/api/mcp/servers/private_feed",
+                                       json={"enabled": False})).status_code == 404
+
+        # A's row is untouched, token included.
+        row = await store.db.mcp_servers.find_one({"id": "private_feed"}, {"_id": 0})
+        assert row["owner_id"] != "" and row["enabled"] is True
+        assert "sk-owned-by-a" not in str(row.get("token", "")), \
+            "the plaintext token must not be stored on the row"
 
 
 async def test_disabling_an_account_ends_its_sessions(service):
