@@ -12,6 +12,7 @@ from agentforge import secrets_box
 from agentforge.api.deps import AppDeps
 from agentforge.auth import current_user
 from agentforge.models import DEFAULT_AGENT_ID, AgentDefinition
+from agentforge.permissions import settle_orphan_approvals
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,13 @@ def build_lifespan(deps: AppDeps):
             await deps.auth.setup()
             await deps.auth.prune()
             await deps.auth.prune_guests(settings.guest_retention_hours)
+            # A gate that was waiting when the process stopped has no future to
+            # resolve, so its row would stay `pending` forever. Boot is the only
+            # moment this is unambiguous: no run has started yet.
+            abandoned = await settle_orphan_approvals(store)
+            if abandoned:
+                logger.info("Settled %d approval rows left pending by a previous process",
+                            abandoned)
             owner = await deps.auth.bootstrap(settings.admin_user,
                                               settings.admin_password.get_secret_value())
             # An installation can hold accounts while the environment stopped

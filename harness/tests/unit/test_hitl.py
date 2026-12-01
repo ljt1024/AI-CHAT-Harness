@@ -6,7 +6,7 @@ from mongomock_motor import AsyncMongoMockClient
 
 from agentforge.events import EventBus
 from agentforge.models import AgentDefinition, ToolCall
-from agentforge.permissions import ApprovalManager
+from agentforge.permissions import ApprovalManager, settle_orphan_approvals
 from agentforge.sandbox.tools import SandboxTool
 from agentforge.store import MongoDBStore
 from agentforge.tools.fs import FileTool, Workspace
@@ -190,3 +190,22 @@ async def test_a_remembered_tool_still_obeys_a_denial(tmp_path):
     tool.permission = "confirm"
     assert not await manager.check(AgentDefinition(name="auto"), tool,
                                    ToolCall(name="run_command", arguments={"command": "pwd"}), never, "s1")
+
+
+async def test_approvals_left_pending_by_a_previous_process_are_settled():
+    """A restart cannot answer a gate, so the row must stop claiming it is open.
+
+    `resolve` writes the final status before the waiting coroutine is released,
+    which means a `pending` row at boot is provably unreachable: nobody holds a
+    future for it. Without this the collection reads as a permanent backlog
+    while `/api/approvals` (memory-backed) correctly shows nothing.
+    """
+    store = MongoDBStore("", "test", client=AsyncMongoMockClient())
+    await store.put("approvals", {"id": "stale", "status": "pending", "kind": "approve"})
+    await store.put("approvals", {"id": "done", "status": "approved", "kind": "approve"})
+    assert await settle_orphan_approvals(store) == 1
+    stale = await store.db.approvals.find_one({"id": "stale"})
+    assert stale["status"] == "abandoned" and "restarted" in stale["reason"]
+    # A resolved row is history, not a backlog item; a second boot changes nothing.
+    assert (await store.db.approvals.find_one({"id": "done"}))["status"] == "approved"
+    assert await settle_orphan_approvals(store) == 0

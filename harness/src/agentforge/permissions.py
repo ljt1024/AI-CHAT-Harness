@@ -9,6 +9,23 @@ from agentforge.sandbox.tools import SandboxTool
 logger = logging.getLogger(__name__)
 
 CANCEL_REASON = "Approval cancelled: the run was stopped."
+ORPHAN_REASON = "The process restarted before this request was answered."
+
+
+async def settle_orphan_approvals(store) -> int:
+    """Close rows a previous process left waiting.
+
+    `pending` is the one state that needs a live future: both doors write the
+    row first and set the final status after the wait, so a row still `pending`
+    at boot has nobody left to answer it and can never move again. Left alone it
+    reads as "ten people are waiting for you" forever, while `GET /api/approvals`
+    — which reads memory, not this collection — correctly shows nothing. Boot is
+    the only safe moment to touch it: a fresh process has no pending futures yet.
+    """
+    settled = await store.db.approvals.update_many(
+        {"status": "pending"},
+        {"$set": {"status": "abandoned", "reason": ORPHAN_REASON}})
+    return settled.modified_count
 
 # Choices travel the same approval channel as the question, so they get the same
 # size limits: the UI renders each one as a tap target, not as a paragraph.
