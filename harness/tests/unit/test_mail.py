@@ -42,6 +42,17 @@ def test_a_display_name_baked_into_the_from_address_is_split_off():
     assert message["Message-ID"].endswith("@example.com>"), message["Message-ID"]
 
 
+def test_the_product_name_is_the_label_when_nobody_configures_one():
+    """An empty label leaves the bare address in the inbox, which advertises
+    whoever owns the mailbox to everyone who signs up. So the default is a name,
+    and a deployment that forgets the setting still brands the letter."""
+    settings = Settings(_env_file=None, mail_provider="smtp", smtp_host="smtp.example.com",
+                        smtp_user="bot@example.com", smtp_password="a-secret")
+    assert settings.smtp_from_name == "AgentForge"
+    built = build_mailer(settings)
+    assert built.message("alice@example.com", "123456", 5)["From"] == "AgentForge <bot@example.com>"
+
+
 def test_a_missing_host_is_an_error_not_a_console_fallback():
     with pytest.raises(MailError):
         mailer(host="", sender="")

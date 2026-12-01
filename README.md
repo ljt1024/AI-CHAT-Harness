@@ -57,8 +57,9 @@ ADMIN_PASSWORD=一个至少 10 位的密码
 MAIL_PROVIDER=console
 SMTP_HOST=
 SMTP_FROM=
-# 收件箱里显示的名字；QQ/163 要求 SMTP_FROM 与账号一致，能改的只有这个名字
-SMTP_FROM_NAME=
+# 收件箱里显示的名字，留空则用项目名 AgentForge；QQ/163 要求 SMTP_FROM 与账号一致，
+# 能改的只有这个名字——地址本身仍是暴露点，对外部署请用项目专用邮箱而非个人邮箱
+SMTP_FROM_NAME=AgentForge
 MAIL_DEBUG_ECHO=false
 # 关闭后新地址不能自助注册，只有已有账号能登录
 SIGNUP_OPEN=true

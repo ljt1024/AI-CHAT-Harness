@@ -134,7 +134,11 @@ class Settings(BaseSettings):
     # Shown in the inbox list next to the address, e.g. "AgentForge". The address
     # itself still has to be the authenticated account on QQ and 163: they answer
     # 553 when the two differ, so a display name is the only part that is free.
-    smtp_from_name: str = ""
+    # Defaults to the product name rather than "": an empty label leaves the bare
+    # address on screen, and a shared or personal mailbox then advertises its
+    # owner to everyone who signs up. Mirrors APP_NAME in
+    # src/shared/config/brand.ts.
+    smtp_from_name: str = "AgentForge"
     # starttls (587), ssl (465), none (a local sink such as Mailpit).
     smtp_tls: str = "starttls"
     smtp_timeout: float = Field(default=10, gt=0, le=60)
