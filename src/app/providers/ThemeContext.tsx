@@ -1,7 +1,13 @@
-import { createContext, ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, ReactNode, useContext, useLayoutEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 export type ThemeMode = 'light' | 'dark';
+
+// What a first-time visitor gets. Not derived from `prefers-color-scheme`: the
+// product default is dark for everyone, so a light-themed OS must not quietly
+// turn a fresh session light. The choice stays the visitor's after they use the
+// switcher — `theme` in localStorage wins over this.
+export const DEFAULT_THEME: ThemeMode = 'dark';
 
 export const THEME_STORAGE_KEY = 'theme';
 
@@ -16,15 +22,10 @@ const getStoredTheme = (): ThemeMode | null => {
 
 export const getPreferredTheme = (): ThemeMode => {
   if (typeof window === 'undefined') {
-    return 'light';
+    return DEFAULT_THEME;
   }
 
-  const storedTheme = getStoredTheme();
-  if (storedTheme) {
-    return storedTheme;
-  }
-
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return getStoredTheme() ?? DEFAULT_THEME;
 };
 
 export const applyTheme = (theme: ThemeMode) => {
@@ -65,25 +66,6 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
     applyTheme(theme);
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
-
-  useEffect(() => {
-    if (getStoredTheme()) {
-      return;
-    }
-
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const handleChange = (event: MediaQueryListEvent) => {
-      setThemeState(event.matches ? 'dark' : 'light');
-    };
-
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
-    }
-
-    mediaQuery.addListener(handleChange);
-    return () => mediaQuery.removeListener(handleChange);
-  }, []);
 
   const value = useMemo(
     () => ({

@@ -4,6 +4,13 @@
    blank. The font stacks in :root already fall back to PingFang SC / Noto Sans
    SC, so dropping the remote sheet costs no readability. */
 
+/* The root canvas, not just <body>: on iOS the rubber-band overscroll and the
+   area behind a short page expose the html background, which would otherwise be
+   the browser's white default no matter what theme is active. */
+html {
+  background-color: var(--bg-color);
+}
+
 body {
   margin: 0;
   padding: 0;
