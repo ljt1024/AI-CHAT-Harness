@@ -175,8 +175,10 @@ Snapshots go to ignored `out/browser/` and check desktop and mobile overflow.
   and pass only PATH/LANG/HOME to command processes. They are not a Docker security boundary.
 - L3 requests suspend execution and must be resolved at `POST /api/approvals/{call_id}`;
   the frontend approval card is T14 work. Timeout always denies.
-- Checkpoint resume is exposed through `Runtime.run(..., resume=True)`; workspace snapshot
-  recovery, cross-process approval recovery, and browser resume are later tasks.
+- Checkpoint resume is exposed through `Runtime.run(..., resume=True)`. A browser rejoin
+  after a reload is supported (ADR-0038): the run is not cancelled by a disconnect and
+  `GET /api/sessions/{id}/events?after=N&legacy=1` replays it. Workspace snapshot recovery
+  and cross-process (post-restart) continuation remain later tasks.
 - The API supports creating/listing agents, native sessions/events, legacy agent runs,
   plain chat completions, approvals and traces. Full CRUD/files/skills/evals/Inspector
   and static production serving remain T12-T20 work.

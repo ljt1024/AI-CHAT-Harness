@@ -74,14 +74,14 @@ def build_router(d: AppDeps) -> APIRouter:
                 raise HTTPException(502, final["message"])
             return {"code": 200, "data": legacy_result(final["result"], request.input)}
         async def frames():
-            try:
-                async for frame in event_frames(bus, request.input, legacy=True):
-                    yield frame
-            finally:
-                terminal = any(event["type"] in {"done", "error"} for event in bus.events)
-                if not running.done() and not terminal:
-                    running.cancel()
-                await asyncio.gather(running, return_exceptions=True)
+            # A closed tab is not a stop button. The run is a task of its own and
+            # keeps going; the page that comes back rejoins through
+            # `GET /sessions/{id}/events` and replays what it missed. Stopping is
+            # an explicit POST to `/stop`, which is the only thing that cancels --
+            # the old `running.cancel()` here made every reload discard the draft
+            # the model had already produced.
+            async for frame in event_frames(bus, request.input, legacy=True):
+                yield frame
         return StreamingResponse(frames(), media_type="text/event-stream", headers={
             "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
@@ -108,7 +108,14 @@ def build_router(d: AppDeps) -> APIRouter:
                 "trace_id": bus.events[0].get("trace_id") if bus.events else None}
 
     @router.get("/api/sessions/{session_id}/events")
-    async def session_events(session_id: str, after: int = Query(0, ge=0)):
+    async def session_events(session_id: str, after: int = Query(0, ge=0), legacy: bool = False):
+        """Replay a session's run, live or already finished.
+
+        This is how a reloaded page rejoins: the textarea's HTTP request died with
+        the tab, but the run did not, so the browser asks for every event from
+        `after` on and rebuilds the bubble it lost. `after` is the `id:` of the
+        last frame it saw, which is why the numbering has to stay contiguous.
+        """
         uid = owner_id()
         recorded = session_owners.get(session_id)
         if recorded is not None and recorded != uid:
@@ -122,7 +129,10 @@ def build_router(d: AppDeps) -> APIRouter:
         bus, terminal = found
         if after >= len(bus.events) and terminal:
             return StreamingResponse(iter([]), media_type="text/event-stream")
-        return StreamingResponse(event_frames(bus, after=after), media_type="text/event-stream")
+        # The chat page speaks the legacy envelope, and a rejoin has to render
+        # through the same handler as a live stream, so the caller asks for it.
+        return StreamingResponse(event_frames(bus, legacy=legacy, after=after),
+                                 media_type="text/event-stream")
 
     @router.get("/api/sessions/{session_id}/context")
     async def session_context(session_id: str):

@@ -1,0 +1,81 @@
+# A dropped page does not kill the run
+
+## Status
+
+Accepted — 2026-12-02
+
+## Context
+
+A turn is an SSE response: the browser POSTs to `/agents/run`, the runtime emits
+events, the route translates them into the legacy envelope and yields them. The
+run itself was already a task of its own (`asyncio.create_task`), but the route's
+`finally` cancelled it whenever the response ended early:
+
+```python
+finally:
+    if not running.done() and not terminal:
+        running.cancel()
+```
+
+So reloading the page — or closing the tab, or losing the network for a second —
+did two things at once: it stopped the answer, and it threw away the text already
+produced. In agent mode that is expensive (a sandbox run can take minutes and the
+tokens are paid for), and from the reader's side it looks like the product
+crashed: the question stays, the answer is gone, the "stop" button flickers out.
+
+`GET /api/sessions/{id}/events?after=N` already existed for this purpose — it
+replays a live bus and follows it — but nothing called it, and no client knew a
+run was still alive. The chat page kept its transcript in local storage and
+wrote the assistant message only when the stream ended, so a killed tab left
+"user message, no reply" as the only trace.
+
+## Decision
+
+**The run outlives the request.** The route no longer cancels on disconnect; it
+detaches. Only `POST /sessions/{id}/stop` (the stop button) and
+`DELETE /sessions/{id}` cancel a run, which are the two places a human or an
+account has said so. A finished run lands in `finished_runs` as before, so there
+is a window after completion in which it can still be replayed.
+
+**Rejoining is a read.** `GET /sessions/{id}/events` takes `after` (the `id:` of
+the last frame the page saw) and an optional `legacy=1`, and streams the backlog
+and then the live tail through the same envelope as the POST. The chat page asks
+with `legacy=1` because one renderer handles both: replayed frames and live ones
+must draw the same bubble, or coming back would show a different transcript from
+staying. Without the flag the endpoint keeps ADR-0002's native event names.
+
+**The page rejoins when, and only when, a reply is missing.** The fingerprint of
+a run that outlived its tab is a transcript whose last message is the reader's
+own — the assistant bubble is written to local storage only when the turn ends.
+On mount the page sees that and attaches; if the server has nothing for the
+session (a restart, or a finished run already evicted) it answers 404 and the
+page stays quiet rather than showing an empty spinner. The bubble is created
+with the first replayed frame, so a 404 leaves nothing behind.
+
+**A dying page is not a failed turn.** The stream is aborted when the document
+goes away (`pagehide`), and the abort used to write "network error" into the
+transcript, which the next page then restored — hiding the very run it should
+rejoin. Leaving now suppresses that write: no failure text, no assistant message
+in local storage, and the user's question stays on its own until the rejoin
+answers it.
+
+## Consequences
+
+- Reloading mid-answer keeps the run, and coming back shows the text produced
+  while the reader was away: the backlog is replayed from event 0 and followed
+  live. Closing the tab and returning after the run finished works too, while the
+  bus is still in `finished_runs` (16 runs, no TTL — a long-dormant answer is the
+  same staleness any in-process state has, and `sessions.history` still holds it
+  for a future read API).
+- Replay costs one frame per event, and deltas are per chunk: a 2,000-character
+  answer is ~1,200 frames. Measured locally at well under a second; the
+  alternative — checkpointing a rendered transcript — would need a second
+  projection of the same events.
+- The plain-chat door (`/api/chat/completions`) is a passthrough with no bus, no
+  session row and no trace, so it still dies with the page. Resuming it means
+  turning it into a run, which is a different (and larger) change than this one.
+- One process still owns the bus: after a restart the endpoint honestly answers
+  404, and the page shows the stored transcript instead of a resumable stream.
+- The stop button now has to be the only cancellation path, so the UI must not
+  treat "abort the fetch" as "stop the run" — `onStopSSE` already posts `/stop`
+  first, and that ordering is now load-bearing rather than defensive.

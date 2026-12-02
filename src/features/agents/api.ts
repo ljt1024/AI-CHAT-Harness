@@ -1,7 +1,7 @@
 import { t, languageHeaders } from '@/app/i18n';
 import type { AgentDefinition, AgentEvent, AgentResult, ToolInfo } from './types';
 import { getFileDownloadUrl } from '@/shared/utils/fileDownloads';
-import { apiUrl, consumeSSE, isGuestLimit, notifyGuestLimit, postJSON, requestJSON } from '@/infrastructure/api';
+import { apiUrl, consumeSSE, isGuestLimit, notifyGuestLimit, postJSON, requestJSON, watchAuth } from '@/infrastructure/api';
 
 async function readError(response: Response): Promise<Error> {
   const payload = await response.json().catch(() => ({}));
@@ -120,6 +120,30 @@ export async function fetchSessionContext(sessionId: string,
   if (!response.ok) return null;
   const data = (await response.json())?.data;
   return typeof data?.tokens === 'number' && typeof data?.window === 'number' ? data : null;
+}
+
+/**
+ * Rejoin a run the page lost sight of.
+ *
+ * Closing a tab no longer stops the turn, so a reloaded page finds the answer
+ * still being written on the server; this replays every event from `after` on and
+ * then follows it live. `false` means this process has no run for the session --
+ * a restart, or a finished run already evicted -- which is not an error, there is
+ * simply nothing to join.
+ */
+export async function resumeAgentStream(sessionId: string, after: number,
+  onEvent: (event: AgentEvent) => void, signal?: AbortSignal): Promise<boolean> {
+  const response = await fetch(
+    apiUrl(`/sessions/${encodeURIComponent(sessionId)}/events?after=${after}&legacy=1`),
+    { signal, credentials: 'same-origin', headers: { ...languageHeaders(), Accept: 'text/event-stream' } },
+  ).then(watchAuth);
+  if (response.status === 404) return false;
+  if (!response.ok) throw await readError(response);
+  await consumeSSE<AgentEvent>(response, event => {
+    if (event.type === 'error') throw new Error(event.message);
+    onEvent(event);
+  }, event => event.type === 'done', t('error.incompleteStream'));
+  return true;
 }
 
 export async function streamAgents(request: AgentRequest, onEvent: (event: AgentEvent) => void, signal?: AbortSignal): Promise<void> {

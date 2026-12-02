@@ -17,11 +17,11 @@ import { useChatModels } from './hooks/useChatModels';
 import { UPLOAD_ACCEPT, useSessionFiles } from './hooks/useFileUpload';
 import { useStickToBottom, SCROLL_BTN_DISTANCE } from './hooks/useStickToBottom';
 import { usePreviewResize } from './hooks/usePreviewResize';
-import { streamAgents, stopSession, fetchSessionContext } from '@/features/agents/api';
+import { streamAgents, resumeAgentStream, stopSession, fetchSessionContext } from '@/features/agents/api';
 import { ApprovalCard, type Approval } from '@/features/agents/components/ApprovalCard';
 import type { MessageApproval } from '@/shared/utils/localMessages';
 import { CapabilitiesPanel, type CapabilitySelection } from '@/features/agents/components/CapabilitiesPanel';
-import type { AgentArtifact } from '@/features/agents/types';
+import type { AgentArtifact, AgentEvent } from '@/features/agents/types';
 import { ArtifactPreviewPanel } from '@/features/agents/components/ArtifactPreviewPanel';
 import { PreviewTabBar } from '@/features/agents/components/PreviewTabBar';
 import { AgentPicker } from '@/features/agents/components/AgentPicker';
@@ -48,6 +48,10 @@ const canAutoOpenPreview = () => window.matchMedia('(min-width: 1101px)').matche
 
 const ChatAI: React.FC = () => {
   const controllerRef = useRef<AbortController | null>(null);
+  // Set the moment the document starts going away, so a stream torn down by a
+  // reload is not reported as a failed turn: the run is still alive on the
+  // server, and the next page collects it.
+  const leavingRef = useRef(false);
   const chatApiUrl = ((import.meta as any).env.VITE_CHAT_BASE_URL || '/api/chat/completions') as string
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -427,7 +431,13 @@ const ChatAI: React.FC = () => {
   }, [distanceToBottom])
 
   useEffect(() => {
+    // `pagehide` fires before the document is torn down and covers reload, close
+    // and back/forward; the React cleanup alone is not guaranteed to run first.
+    const markLeaving = () => { leavingRef.current = true }
+    window.addEventListener('pagehide', markLeaving)
     return () => {
+      window.removeEventListener('pagehide', markLeaving)
+      markLeaving()
       controllerRef.current?.abort();
       cancelStreamRender()
     }
@@ -676,6 +686,100 @@ const ChatAI: React.FC = () => {
     }
   }
 
+  // One handler for the two ways a run reaches the page: the live POST and the
+  // replay a reloaded tab asks for. They have to render identically, or coming
+  // back to a running answer would show a different transcript than staying.
+  const applyAgentEvent = (sessionId: string, event: AgentEvent, assistant: Message,
+    render: () => void) => {
+    if (event.type === 'skill_installed') setSkillCatalogVersion(version => version + 1);
+    if (event.type === 'skill_deleted') {
+      const removed = event.skill_id;
+      setSkillCatalogVersion(version => version + 1);
+      setCapabilities(current => ({ ...current, skills: current.skills.filter(id => id !== removed) }));
+      setLoadedSkills(items => {
+        const next = items.filter(id => id !== removed);
+        localStorage.setItem(`chat.loadedSkills.${sessionId}`, JSON.stringify(next));
+        return next;
+      });
+    }
+    if (event.type === 'skill_loaded') {
+      setLoadedSkills(items => {
+        const next = [...new Set([...items, event.skill_id])];
+        localStorage.setItem(`chat.loadedSkills.${sessionId}`, JSON.stringify(next));
+        return next;
+      });
+    }
+    if (event.type === 'await_approval' || event.type === 'await_input') {
+      // A gate asks for permission; a question asks for information. Both stop
+      // the run, so both surface above the composer.
+      const kind: MessageApproval['kind'] = event.type === 'await_input' ? 'input' : 'approve';
+      const rememberable = event.type === 'await_approval' && event.rememberable === true;
+      const record: MessageApproval = { id: event.call_id, tool: event.tool, args: event.arguments, status: 'pending', kind, rememberable };
+      assistant.approvals = [...(assistant.approvals || []).filter(item => item.id !== record.id), record];
+      setApprovals(items => [...items, { sessionId, id: event.call_id, tool: event.tool, args: event.arguments, status: 'pending', kind, rememberable }]);
+      setOpenedFiles(previous => previous?.sessionId === sessionId ? null : previous);
+    }
+    if (event.type === 'approval_resolved') {
+      const status = (event.approved ? 'approved' : 'denied') as MessageApproval['status'];
+      assistant.approvals = (assistant.approvals || []).map(item => item.id === event.call_id ? { ...item, status } : item);
+      setApprovals(items => items.map(item => item.id === event.call_id ? { ...item, status } : item));
+    }
+    if (event.type === 'start') assistant.memoryMessages = event.memoryMessages
+    if (event.type === 'memory') assistant.summarizedMessages = event.summarizedMessages
+    if (event.type === 'context') setContextUsage({ sessionId, tokens: event.contextTokens, window: event.contextWindow })
+    if (event.type === 'artifact') {
+      assistant.artifacts = [...(assistant.artifacts || []).filter((file) => file.fileId !== event.artifact.fileId), event.artifact]
+      setLiveFiles(previous => ({ ...previous, files: previous.files.filter(file => !event.artifact.toolCallId || file.toolCallId !== event.artifact.toolCallId) }));
+      const followingDraft = (previous: { sessionId: string; tabs: AgentArtifact[]; activeId: string } | null) =>
+        previous?.sessionId === sessionId
+          ? previous.tabs.findIndex(file => file.toolCallId && file.toolCallId === event.artifact.toolCallId)
+          : -1;
+      setOpenedFiles(previous => {
+        const draftTab = followingDraft(previous);
+        // A draft still being written keeps rewriting its own tab. A brand new
+        // file may open one only where the panel sits beside the chat; below
+        // that width it would swap the view away from the reply being read.
+        if (draftTab < 0 && !canAutoOpenPreview()) return previous;
+        const base = previous?.sessionId === sessionId
+          ? previous : { sessionId, tabs: [] as AgentArtifact[], activeId: '' };
+        if (draftTab >= 0) {
+          return { ...base, tabs: base.tabs.map((file, position) => position === draftTab ? event.artifact : file) };
+        }
+        const existing = base.tabs.findIndex(file => file.fileId === event.artifact.fileId);
+        const tabs = existing >= 0
+          ? base.tabs.map((file, position) => position === existing ? event.artifact : file)
+          : [...base.tabs, event.artifact];
+        return { sessionId, tabs, activeId: event.artifact.fileId };
+      });
+    }
+    if (event.type === 'delta') assistant.content += event.text
+    if (event.type === 'step') {
+      const steps = assistant.agentSteps || []
+      // A tool call arrives as an action step and its result reuses the same id
+      // as an observation step. Keeping both rows is what makes the run read as
+      // 思考 → 行动 → 观察; only replays of the very same phase are merged.
+      const sameStep = (step: { id: string; phase: string }) => step.id === event.step.id && step.phase === event.step.phase;
+      assistant.agentSteps = steps.some(sameStep)
+        ? steps.map((step) => sameStep(step)
+          ? { ...event.step, agentId: event.step.agentId || step.agentId, toolCallId: event.step.toolCallId || step.toolCallId }
+          : step)
+        : [...steps, { ...event.step, agentId: event.step.agentId || steps.find((step) => step.toolCallId === event.step.toolCallId)?.agentId }]
+      // Nothing streams the action's own completion, so the observation closes it.
+      if (event.step.phase === 'observation') {
+        assistant.agentSteps = assistant.agentSteps.map((step) => step.phase === 'action'
+          && step.status === 'running' && Boolean(event.step.toolCallId) && step.toolCallId === event.step.toolCallId
+          ? { ...step, status: 'completed' } : step);
+      }
+    }
+    if (event.type === 'done') {
+      assistant.content = event.result.output
+      if (event.result.steps.length) assistant.agentSteps = event.result.steps
+      assistant.agentStatus = 'completed'
+      assistant.artifacts = event.result.artifacts || assistant.artifacts
+    }
+    render()
+  }
+
   const requestAgentReply = async (userMessage: Message, appendUser: boolean) => {
     setApprovals([]);
     const sessionId = getSelectId()
@@ -707,96 +811,12 @@ const ChatAI: React.FC = () => {
         // With a stored agent the server takes model, tools and limits from that
         // definition; the request fields only matter for the built-in one.
         agentIds: selectedAgentId ? [selectedAgentId] : undefined,
-        ...capabilities, fileIds: fileIds.length ? fileIds : undefined }, (event) => {
-        if (event.type === 'skill_installed') setSkillCatalogVersion(version => version + 1);
-        if (event.type === 'skill_deleted') {
-          const removed = event.skill_id;
-          setSkillCatalogVersion(version => version + 1);
-          setCapabilities(current => ({ ...current, skills: current.skills.filter(id => id !== removed) }));
-          setLoadedSkills(items => {
-            const next = items.filter(id => id !== removed);
-            localStorage.setItem(`chat.loadedSkills.${sessionId}`, JSON.stringify(next));
-            return next;
-          });
-        }
-        if (event.type === 'skill_loaded') {
-          setLoadedSkills(items => {
-            const next = [...new Set([...items, event.skill_id])];
-            localStorage.setItem(`chat.loadedSkills.${sessionId}`, JSON.stringify(next));
-            return next;
-          });
-        }
-        if (event.type === 'await_approval' || event.type === 'await_input') {
-          // A gate asks for permission; a question asks for information. Both stop
-          // the run, so both surface above the composer.
-          const kind: MessageApproval['kind'] = event.type === 'await_input' ? 'input' : 'approve';
-          const rememberable = event.type === 'await_approval' && event.rememberable === true;
-          const record: MessageApproval = { id: event.call_id, tool: event.tool, args: event.arguments, status: 'pending', kind, rememberable };
-          assistant.approvals = [...(assistant.approvals || []).filter(item => item.id !== record.id), record];
-          setApprovals(items => [...items, { sessionId, id: event.call_id, tool: event.tool, args: event.arguments, status: 'pending', kind, rememberable }]);
-          setOpenedFiles(previous => previous?.sessionId === sessionId ? null : previous);
-        }
-        if (event.type === 'approval_resolved') {
-          const status = (event.approved ? 'approved' : 'denied') as MessageApproval['status'];
-          assistant.approvals = (assistant.approvals || []).map(item => item.id === event.call_id ? { ...item, status } : item);
-          setApprovals(items => items.map(item => item.id === event.call_id ? { ...item, status } : item));
-        }
-        if (event.type === 'start') assistant.memoryMessages = event.memoryMessages
-        if (event.type === 'memory') assistant.summarizedMessages = event.summarizedMessages
-        if (event.type === 'context') setContextUsage({ sessionId, tokens: event.contextTokens, window: event.contextWindow })
-        if (event.type === 'artifact') {
-          assistant.artifacts = [...(assistant.artifacts || []).filter((file) => file.fileId !== event.artifact.fileId), event.artifact]
-          setLiveFiles(previous => ({ ...previous, files: previous.files.filter(file => !event.artifact.toolCallId || file.toolCallId !== event.artifact.toolCallId) }));
-          const followingDraft = (previous: { sessionId: string; tabs: AgentArtifact[]; activeId: string } | null) =>
-            previous?.sessionId === sessionId
-              ? previous.tabs.findIndex(file => file.toolCallId && file.toolCallId === event.artifact.toolCallId)
-              : -1;
-          setOpenedFiles(previous => {
-            const draftTab = followingDraft(previous);
-            // A draft still being written keeps rewriting its own tab. A brand new
-            // file may open one only where the panel sits beside the chat; below
-            // that width it would swap the view away from the reply being read.
-            if (draftTab < 0 && !canAutoOpenPreview()) return previous;
-            const base = previous?.sessionId === sessionId
-              ? previous : { sessionId, tabs: [] as AgentArtifact[], activeId: '' };
-            if (draftTab >= 0) {
-              return { ...base, tabs: base.tabs.map((file, position) => position === draftTab ? event.artifact : file) };
-            }
-            const existing = base.tabs.findIndex(file => file.fileId === event.artifact.fileId);
-            const tabs = existing >= 0
-              ? base.tabs.map((file, position) => position === existing ? event.artifact : file)
-              : [...base.tabs, event.artifact];
-            return { sessionId, tabs, activeId: event.artifact.fileId };
-          });
-        }
-        if (event.type === 'delta') assistant.content += event.text
-        if (event.type === 'step') {
-          const steps = assistant.agentSteps || []
-          // A tool call arrives as an action step and its result reuses the same id
-          // as an observation step. Keeping both rows is what makes the run read as
-          // 思考 → 行动 → 观察; only replays of the very same phase are merged.
-          const sameStep = (step: { id: string; phase: string }) => step.id === event.step.id && step.phase === event.step.phase;
-          assistant.agentSteps = steps.some(sameStep)
-            ? steps.map((step) => sameStep(step)
-              ? { ...event.step, agentId: event.step.agentId || step.agentId, toolCallId: event.step.toolCallId || step.toolCallId }
-              : step)
-            : [...steps, { ...event.step, agentId: event.step.agentId || steps.find((step) => step.toolCallId === event.step.toolCallId)?.agentId }]
-          // Nothing streams the action's own completion, so the observation closes it.
-          if (event.step.phase === 'observation') {
-            assistant.agentSteps = assistant.agentSteps.map((step) => step.phase === 'action'
-              && step.status === 'running' && Boolean(event.step.toolCallId) && step.toolCallId === event.step.toolCallId
-              ? { ...step, status: 'completed' } : step);
-          }
-        }
-        if (event.type === 'done') {
-          assistant.content = event.result.output
-          if (event.result.steps.length) assistant.agentSteps = event.result.steps
-          assistant.agentStatus = 'completed'
-          assistant.artifacts = event.result.artifacts || assistant.artifacts
-        }
-        render()
-      }, requestController.signal)
+        ...capabilities, fileIds: fileIds.length ? fileIds : undefined }, (event) => applyAgentEvent(sessionId, event, assistant, render), requestController.signal)
     } catch (error) {
+      // A reload is not a failure. Reporting one here would write "network error"
+      // into the transcript the next page restores, and that bubble would hide the
+      // run it is supposed to rejoin.
+      if (leavingRef.current) return
       const stopped = requestController.signal.aborted
       assistant.agentStatus = stopped ? 'cancelled' : 'failed'
       assistant.isError = !stopped
@@ -813,13 +833,87 @@ const ChatAI: React.FC = () => {
       setApprovals(items => items.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item));
       cancelStreamRender()
       streamPendingMessageRef.current = null
-      dispatch({ type: 'addMessages', messages: assistant })
-      storageMessages(assistant, model)
-      setIsLoading(false)
-      dispatch({ type: 'getCovList' })
+      // The turn was abandoned, not answered: leave the user message on its own so
+      // the next page sees "no reply yet" and rejoins the run.
+      if (!leavingRef.current) {
+        dispatch({ type: 'addMessages', messages: assistant })
+        storageMessages(assistant, model)
+        setIsLoading(false)
+        dispatch({ type: 'getCovList' })
+      }
       if (controllerRef.current === requestController) controllerRef.current = null
     }
   }
+
+  // A tab killed mid-answer leaves a user message with no reply behind, because
+  // the assistant bubble is only written to local storage when the turn ends.
+  // That is the fingerprint of a run that outlived the page: ask the server
+  // whether it still has the turn and rebuild the bubble from the replay.
+  const resumedSessionsRef = useRef('');
+  const resumeMissedRun = async (sessionId: string) => {
+    if (resumedSessionsRef.current === sessionId) return
+    resumedSessionsRef.current = sessionId
+    const model = { id: selectedModelId, name: selectedModelName }
+    const requestController = new AbortController()
+    controllerRef.current = requestController
+    // Held in an object because the frame callback owns the assignment: a plain
+    // `let` read inside `finally` narrows to `null` and TypeScript stops helping.
+    const draft: { message: Message | null } = { message: null }
+    const render = () => {
+      if (!draft.message) return
+      streamPendingMessageRef.current = { ...draft.message }
+      scheduleStreamRender()
+    }
+    // The bubble appears with the first frame: a session with nothing to replay
+    // must not leave a spinner behind, and a 404 must stay silent.
+    const openBubble = (event: AgentEvent): Message => {
+      const message: Message = {
+        content: '', role: 'assistant', isBot: true, timestamp: new Date().toISOString(),
+        isLoading: true, agentStatus: 'running', agentSteps: [], memoryMessages: 0,
+        agentTurnId: event.type === 'start' ? event.turnId : undefined, artifacts: [],
+      }
+      draft.message = message
+      setIsLoading(true)
+      dispatch({ type: 'addMessages', messages: [message] })
+      return message
+    }
+    try {
+      await resumeAgentStream(sessionId, 0, (event) => {
+        applyAgentEvent(sessionId, event, draft.message ?? openBubble(event), render)
+      }, requestController.signal)
+    } catch (error) {
+      if (!draft.message) return
+      const stopped = requestController.signal.aborted
+      draft.message.agentStatus = stopped ? 'cancelled' : 'failed'
+      draft.message.isError = !stopped
+      if (!stopped) draft.message.content += `\n\n${error instanceof Error ? error.message : t('error.agent')}`
+    } finally {
+      if (draft.message) {
+        const finished: Message = { ...draft.message, isLoading: false }
+        finished.approvals = finished.approvals?.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item)
+        setApprovals(items => items.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item));
+        cancelStreamRender()
+        streamPendingMessageRef.current = null
+        dispatch({ type: 'addMessages', messages: finished })
+        storageMessages(finished, model)
+        setIsLoading(false)
+        dispatch({ type: 'getCovList' })
+      }
+      if (controllerRef.current === requestController) controllerRef.current = null
+    }
+  }
+
+  // Only a transcript that ends on the reader's own message can be missing a
+  // reply. A stored answer means the turn already landed, so there is nothing to
+  // rejoin and the replay would print it twice.
+  const resumeCheckedRef = useRef('');
+  useEffect(() => {
+    if (!activeSessionId || isLoading || resumeCheckedRef.current === activeSessionId) return
+    const last = messages[messages.length - 1]
+    if (!last || last.role !== 'user' || last.isLoading) return
+    resumeCheckedRef.current = activeSessionId
+    void resumeMissedRun(activeSessionId)
+  }, [activeSessionId, messages, isLoading])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

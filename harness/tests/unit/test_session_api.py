@@ -242,3 +242,44 @@ async def test_deleting_a_session_discards_its_sandbox(tmp_path, monkeypatch):
     # The account travels with the cleanup, so the pool can refuse a lease that
     # is not the caller's even if a future caller forgets to check.
     assert owners and owners[0]
+
+
+async def test_a_rejoining_page_replays_the_run_it_missed(tmp_path):
+    """The reload path: same events, legacy envelope, resumable cursor.
+
+    A closed tab no longer cancels the run (the route puts no cancel in its
+    `finally` any more), so the only way back into a turn is this endpoint. The
+    chat page asks for it with `legacy=1` because it renders live and replayed
+    frames through one handler, and it passes the `id:` of the last frame it saw
+    as `after`, which only works if the numbering never restarts or skips.
+    """
+    gateway = ModelGateway()
+    gateway.register("deepseek", Answer())
+    store = make_store()
+    app = create_app(Settings(_env_file=None, admin_password=TEST_PASSWORD, agentforge_workspace=tmp_path, sandbox_warm_size=0),
+                     store, gateway)
+    async with app.router.lifespan_context(app):
+        async with AuthedClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post("/api/agents", json={"name": "Chat", "tools": []})
+            agent_id = created.json()["data"]["id"]
+            started = await client.post("/api/sessions", json={"agent_id": agent_id, "task": "Say hi"})
+            session_id = started.json()["session_id"]
+            assert await wait_until(lambda: session_id not in app.state.runs)
+
+            replayed = (await client.get(f"/api/sessions/{session_id}/events?after=0&legacy=1")).text
+            frames = [line for line in replayed.splitlines() if line.startswith("id: ")]
+            assert frames[0] == "id: 1"
+            assert '"type": "delta"' in replayed
+            assert '"type": "done"' in replayed
+            # The answer survives in the envelope the chat page understands.
+            assert "hello" in replayed
+
+            # A page that saw the first two frames asks for the rest, not all of it.
+            resumed = (await client.get(f"/api/sessions/{session_id}/events?after=2&legacy=1")).text
+            assert resumed.splitlines()[0] == "id: 3"
+            assert '"type": "done"' in resumed
+
+            # Without the flag the endpoint keeps ADR-0002's native names.
+            native = (await client.get(f"/api/sessions/{session_id}/events?after=0")).text
+            assert '"type": "content"' in native
+            assert '"type": "delta"' not in native

@@ -110,7 +110,9 @@ export type AgentEvent =
   | { type: 'await_approval'; call_id: string; tool: string; arguments: Record<string, unknown>; rememberable?: boolean }
   | { type: 'await_input'; call_id: string; tool: string; question: string; arguments: Record<string, unknown>; options?: string[] }
   | { type: 'approval_resolved'; call_id: string; approved: boolean; reason: string }
-  | { type: 'start'; sessionId: string; memoryMessages: number }
+  // `turnId` is on every event the server emits, but only the rejoin path reads it:
+  // a replayed run binds to the bubble that was lost, and `start` is its first frame.
+  | { type: 'start'; sessionId: string; memoryMessages: number; turnId?: string }
   | { type: 'memory'; summarizedMessages: number; recentMessages: number }
   | { type: 'context'; contextTokens: number; contextWindow: number }
   | { type: 'artifact'; artifact: AgentArtifact }

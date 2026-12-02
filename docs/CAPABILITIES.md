@@ -316,7 +316,14 @@ card a user cannot finish is worse than no card (ADR-0030).
   the entry requires.
 - `DELETE /api/mcp/servers/{id}`: remove; saved agent references prevent removal.
 - `POST /api/agents/run`: accepts `skills`, `mcp_servers`, and `sandbox`. `mcp_servers` is a
-  pin (must exist and answer); omitting it means every registered server is used.
+  pin (must exist and answer); omitting it means every registered server is used. Ending this
+  request early -- a reload, a closed tab, a dropped connection -- does not cancel the run;
+  `POST /api/sessions/{id}/stop` is the cancellation door.
+- `GET /api/sessions/{id}/events?after=N&legacy=1`: replay a run from event `N` and then follow
+  it live. This is how a reloaded page rejoins a turn it lost sight of; `legacy=1` selects the
+  envelope the chat page renders (native event names otherwise). 404 means this process has no
+  run for the session -- after a restart, or once the finished run has been evicted -- and there
+  is nothing to replay. The plain-chat door has no run and no replay.
 - `POST /api/agents`: saved definitions also accept `skills` and `mcp_servers`.
 
 The deployment now requires sign-in for every `/api` request (see the auth section of the
