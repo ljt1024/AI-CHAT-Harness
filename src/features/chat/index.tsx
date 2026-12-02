@@ -208,8 +208,13 @@ const ChatAI: React.FC = () => {
   // What the `/` menu may offer: the shared built-ins plus whatever this account
   // installed. Guests cannot load a skill (it needs a sandbox and an account), so
   // the list stays empty for them instead of showing a menu that refuses.
+  //
+  // Agent mode is deliberately not part of the condition: the menu is how a
+  // plain conversation discovers that skills exist at all. Picking one turns
+  // agent mode on (see `attachSkill`), which is the same trade attaching a file
+  // already makes -- the list is a door, not a reward for finding the toggle.
   const skillOptions = useSkillCatalog(
-    Boolean(user) && isAgentMode && selectedModel?.supportsTools !== false,
+    Boolean(user) && !isImageModel && selectedModel?.supportsTools !== false,
     skillCatalogVersion);
   // The bubble is signed by whatever actually answered: a stored agent, or the
   // model running the built-in one.
@@ -268,8 +273,14 @@ const ChatAI: React.FC = () => {
   // Picking a skill from the `/` menu. Attaching one needs the sandbox, which a
   // conversation that already started without it cannot switch to — that is the
   // dialog `selectCapabilities` opens, and the new session inherits the selection.
+  // Outside agent mode there is no sandbox at all, so the pick switches modes
+  // first; otherwise the chip would show while the run ignored it.
   const attachSkill = (id: string) => {
     if (capabilities.skills.includes(id) || capabilities.skills.length >= 8) return;
+    if (!isAgentMode) {
+      setIsAgentMode(true);
+      localStorage.setItem('chat.agentMode', 'true');
+    }
     selectCapabilities({ ...capabilities, skills: [...capabilities.skills, id] });
   };
   // Removing one only ever narrows the run, so it needs no new session.

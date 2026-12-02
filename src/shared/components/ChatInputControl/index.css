@@ -446,9 +446,10 @@
   right: 12px;
   bottom: calc(100% + 8px);
   z-index: 20;
-  /* The welcome composer sits mid-screen, so a 320px menu would open past the
-     header. Cap it against the viewport instead of the content. */
-  max-height: min(320px, 40vh);
+  /* The welcome composer sits mid-screen, so a tall menu would open past the
+     header. Cap it against the viewport instead of the content; the cap fits
+     five rows, and beyond that the list scrolls with the highlight in view. */
+  max-height: min(348px, 46vh);
   overflow-y: auto;
   padding: 6px;
   border-radius: 16px;
@@ -462,11 +463,28 @@
 }
 
 .skill-menu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   padding: 4px 10px 6px;
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted-color);
+}
+
+.skill-menu-keys {
+  flex: none;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+/* Narrow composers cannot seat both the title and the key hints; the title is
+   the one that has to survive. */
+@media (max-width: 560px) {
+  .skill-menu-keys { display: none; }
 }
 
 .skill-menu-item {
@@ -514,8 +532,7 @@
   white-space: nowrap;
 }
 
-.skill-menu-empty,
-.skill-menu-hint {
+.skill-menu-empty {
   padding: 8px 10px;
   font-size: 12px;
   color: var(--text-muted-color);

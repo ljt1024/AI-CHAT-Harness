@@ -113,6 +113,21 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
   const menuOpen = canPick && slashQuery !== null && dismissedFor !== tokenKey
   useEffect(() => { setActive(0) }, [tokenKey])
 
+  // The list is capped at 40vh and scrolls, so arrow keys can walk the highlight
+  // below the fold; without this the selection would move invisibly.
+  const menuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const menu = menuRef.current
+    const item = menu?.querySelector<HTMLElement>('.skill-menu-item[aria-selected="true"]')
+    if (!menu || !item) return
+    const top = item.offsetTop
+    const bottom = top + item.offsetHeight
+    if (top < menu.scrollTop) menu.scrollTop = top - 6
+    else if (bottom > menu.scrollTop + menu.clientHeight) {
+      menu.scrollTop = bottom - menu.clientHeight + 6
+    }
+  }, [active, menuOpen, matches.length])
+
   const skillName = (id: string) => skillOptions.find(skill => skill.id === id)?.name
     || id.replace(/-[0-9a-f]{12}$/, '')
   const pickSkill = (skill: SkillOption) => {
@@ -222,7 +237,11 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
               value={inputText}
               onChange={(e) => onInputChange(e.target.value)}
               onKeyDown={onTextareaKeyDown}
-              placeholder={t('input.placeholder')}
+              // The "/" hint is a promise, so it is only made when a signed-in
+              // account actually has something to offer: a guest would type the
+              // slash and get nothing, which reads as a broken menu rather than
+              // as a missing feature.
+              placeholder={skillOptions.length ? t('input.placeholderSkills') : t('input.placeholder')}
               disabled={isLoading}
               rows={2}
               spellCheck={false}
@@ -230,8 +249,13 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
           </div>
         </div>
         {menuOpen && (
-          <div className="skill-menu" role="listbox" aria-label={t('input.skillMenu')}>
-            <div className="skill-menu-head">{t('input.skillMenu')}</div>
+          <div className="skill-menu" ref={menuRef} role="listbox" aria-label={t('input.skillMenu')}>
+            {/* The key hints share the header row: as a footer they cost a whole
+                row, which pushed the fifth skill's summary below the fold. */}
+            <div className="skill-menu-head">
+              <span>{t('input.skillMenu')}</span>
+              <span className="skill-menu-keys">{t('input.skillMenuKeys')}</span>
+            </div>
             {matches.length === 0 && <div className="skill-menu-empty">{t('input.skillMenuEmpty')}</div>}
             {matches.map((skill, index) => (
               <button
@@ -250,7 +274,6 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
                 <span className="skill-menu-summary">{skill.summary}</span>
               </button>
             ))}
-            <div className="skill-menu-hint">{t('input.skillMenuHint')}</div>
           </div>
         )}
         {selectedSkills.length > 0 && (

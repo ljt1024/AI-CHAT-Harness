@@ -264,3 +264,20 @@ def test_a_skill_summary_is_its_first_paragraph_not_its_title():
     # A sentence that runs long is cut between words, not through one.
     words = describe_skill({"SKILL.md": "# T\n\n" + "alpha " * 40})
     assert words.endswith("…") and not words.endswith("alph…")
+
+
+def test_a_skill_with_front_matter_describes_itself_in_its_own_words():
+    """Skills imported from elsewhere open with YAML, and the menu showed it raw.
+
+    `--- name: ...` is not a summary; the `description` field is the sentence the
+    author wrote for this exact spot, so it wins over the prose below it.
+    """
+    skill = {"SKILL.md": '---\nname: ui-ux-pro-max\ndescription: "Design reviews for web and mobile UIs."\n---\n\n'
+                         "# UI/UX\n\nThe long prose paragraph that follows the fence."}
+    assert describe_skill(skill) == "Design reviews for web and mobile UIs."
+    # No description field: the prose after the fence, never the fence itself.
+    plain = {"SKILL.md": "---\nname: demo\n---\n\n# Demo\n\nWhat the skill does."}
+    assert describe_skill(plain) == "What the skill does."
+    # An unterminated fence is not front matter, so the file is still readable.
+    assert describe_skill({"SKILL.md": "---\nname: demo\nWhat the skill does."}) \
+        == "--- name: demo What the skill does."

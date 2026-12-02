@@ -5,9 +5,10 @@ import type { SkillOption } from '@/shared/types/skill';
 /**
  * The skills the `/` menu offers.
  *
- * Fetched only when the menu can actually do something — a signed-in account in
- * agent mode with a tool-capable model — because the endpoint refuses visitors
- * and a failed request would show up as an empty menu rather than as "sign in".
+ * Fetched only when the menu can actually do something — a signed-in account
+ * with a tool-capable model — because the endpoint refuses visitors and a failed
+ * request would show up as an empty menu rather than as "sign in". Agent mode is
+ * not required: choosing a skill is one of the ways to enter it.
  * `version` is the chat page's catalogue counter; installing or deleting a skill
  * mid-conversation bumps it and the list re-reads itself.
  */

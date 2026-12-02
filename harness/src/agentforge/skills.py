@@ -103,15 +103,42 @@ def remove_synced_skill(root: Path, identity: str) -> bool:
     return True
 
 
+def front_matter(text: str) -> tuple[dict[str, str], list[str]]:
+    """Split a leading `---` block off SKILL.md, returning its fields and the body.
+
+    Skills written for other clients open with YAML front matter, and its
+    `description` is exactly the one-liner this catalogue wants. Reading the file
+    top-down without looking for it turned the menu row into `--- name: ...`, so
+    the block is parsed when it is there and ignored when it is not.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, lines
+    for end in range(1, len(lines)):
+        if lines[end].strip() not in {"---", "..."}:
+            continue
+        fields: dict[str, str] = {}
+        for line in lines[1:end]:
+            key, sep, value = line.partition(":")
+            if sep and key.strip():
+                fields[key.strip().lower()] = value.strip().strip("\"'")
+        return fields, lines[end + 1:]
+    # An unterminated block is not front matter; treat the whole file as prose
+    # rather than swallowing the document looking for a closing fence.
+    return {}, lines
+
+
 def describe_skill(files: dict[str, str]) -> str:
     """One line about the skill, for the catalogue and the `/` menu.
 
     The first 120 characters of SKILL.md used to be the summary, which pasted the
     markdown title into the sentence and read like a truncated file rather than a
-    description. The first paragraph after the title is what the author wrote to
-    explain the skill, so that is the summary.
+    description. Then the author's own `description` field, when the skill
+    carries front matter; otherwise the first paragraph after the title, which is
+    what they wrote to explain it.
     """
-    lines = [line.strip() for line in files.get("SKILL.md", "").splitlines()]
+    meta, body = front_matter(files.get("SKILL.md", ""))
+    lines = [line.strip() for line in body]
     paragraph = []
     for line in lines:
         if not line:
@@ -125,7 +152,8 @@ def describe_skill(files: dict[str, str]) -> str:
         paragraph.append(line)
         if len(" ".join(paragraph)) >= 120:
             break
-    summary = re.sub(r"\s+", " ", " ".join(paragraph) or (lines[0] if lines else ""))
+    prose = re.sub(r"\s+", " ", " ".join(paragraph) or (lines[0] if lines else ""))
+    summary = re.sub(r"\s+", " ", meta.get("description", "")) or prose
     if len(summary) > 120:
         # Cut between words: "…for a chart. Eve" reads like a typo, and the menu
         # shows one line, so the ellipsis is doing the truncating.

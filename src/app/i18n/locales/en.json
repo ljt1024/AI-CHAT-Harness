@@ -280,6 +280,7 @@
   "input.imagePrompt": "Use Qwen-Image-2.0 to generate an image: ",
   "input.onlyImageError": "This model only supports image uploads",
   "input.placeholder": "Ask anything...",
+  "input.placeholderSkills": "Ask anything. Type / to use a skill",
   "input.removeFile": "Remove {name}",
   "input.send": "Send message",
   "input.stop": "Stop generating",
@@ -559,7 +560,7 @@
   "trace.written": "Generated and saved file: {file}",
   "input.skillMenu": "Skills",
   "input.skillMenuEmpty": "No matching skill",
-  "input.skillMenuHint": "↑↓ to move, Enter to pick, Esc to close. The skill loads for this turn.",
+  "input.skillMenuKeys": "↑↓ pick · Enter confirm · Esc close",
   "input.skillBuiltin": "Built-in",
   "input.skillRemove": "Remove skill “{name}”"
 }

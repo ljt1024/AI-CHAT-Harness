@@ -42,19 +42,33 @@ a "built-in" badge — filterable by what follows the slash. Arrow keys move,
 Enter/Tab picks, Escape closes for that token. Picking one removes the token and
 shows a chip above the input; the id goes into the run's `skills`, which is a
 real selection (`prepare_agent` injects the instructions and syncs the files), not
-a hint in the prompt. The menu is only fetched for a signed-in account in agent
-mode: `/api/skills` refuses visitors, and an empty menu would read as "this
-product has no skills" rather than "sign in".
+a hint in the prompt.
+
+The list is fetched for a signed-in account with a tool-capable model, in **any**
+conversation — not only in agent mode. Gating it on the mode made the feature
+invisible: a plain conversation is the default, so typing `/` did nothing and the
+only way to discover skills was to find a toggle first. A skill needs a sandbox,
+so the pick switches agent mode on, exactly as attaching a file already does; the
+run then carries `skills` *and* `sandbox: true`. What does gate the fetch is
+identity and capability, because a menu that cannot be served is worse than no
+menu: `/api/skills` refuses visitors, image models have no tools, and the
+placeholder only advertises `/` when the list is actually loaded — the hint is a
+promise, and a guest typing a slash after being told to would read the refusal as
+a broken product.
 
 The four built-ins describe work the offline sandbox can actually do, because a
 skill whose examples fail is worse than no skill: creating and installing skills,
 `.docx`/`.xlsx`/`.pptx`/`.pdf` generation with the libraries baked into the image,
 and pandas/matplotlib analysis.
 
-**A summary is the first paragraph, cut between words.** The catalogue used to
-carry the first 120 characters of `SKILL.md`, which pasted the markdown title into
-the sentence and cut a word in half — fine as a preview inside a tool result, poor
-as the only thing a menu shows.
+**A summary is the author's own one-liner, cut between words.** The catalogue
+used to carry the first 120 characters of `SKILL.md`, which pasted the markdown
+title into the sentence and cut a word in half — fine as a preview inside a tool
+result, poor as the only thing a menu shows. A leading YAML block is read first:
+skills written for other clients open with `--- name: … description: …`, and its
+`description` is the sentence this row exists to show. Without one, the summary is
+the first paragraph after the title, and an unterminated fence is prose rather
+than a document to swallow.
 
 ## Consequences
 
