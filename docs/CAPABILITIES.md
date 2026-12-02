@@ -323,7 +323,9 @@ card a user cannot finish is worse than no card (ADR-0030).
   it live. This is how a reloaded page rejoins a turn it lost sight of; `legacy=1` selects the
   envelope the chat page renders (native event names otherwise). 404 means this process has no
   run for the session -- after a restart, or once the finished run has been evicted -- and there
-  is nothing to replay. The plain-chat door has no run and no replay.
+  is nothing to replay. The plain-chat door registers its stream on the same bus under the
+  browser's `sessionId`, so it rejoins the same way even though it keeps no session row and no
+  turn.
 - `POST /api/agents`: saved definitions also accept `skills` and `mcp_servers`.
 
 The deployment now requires sign-in for every `/api` request (see the auth section of the

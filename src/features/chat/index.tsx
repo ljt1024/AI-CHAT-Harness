@@ -541,6 +541,9 @@ const ChatAI: React.FC = () => {
       const requestBody: Record<string, any> = {
         messages: requestMessages,
         "model": selectedModelId,
+        // The completion door keys its in-memory stream by this, so the page that
+        // comes back from a reload can ask for the answer it lost.
+        "sessionId": getSelectId(),
         "thinking": isThinkingEnabled,
         "frequency_penalty": 0,
         "presence_penalty": 0,
@@ -658,6 +661,11 @@ const ChatAI: React.FC = () => {
       reader.releaseLock();
       storageMessages(cloneMessage(assistantMessage), currentConversationModel)
     } catch (error: any) {
+      // A reload is not a failure. The document teardown is what tore this stream
+      // down; the server kept producing and the next page rejoins through
+      // `/sessions/{id}/events`. Storing "network error" here would put a failed
+      // answer over the one still arriving.
+      if (leavingRef.current) return
       console.log(error)
       finishReasoning();
       assistantMessage.isLoading = false;
@@ -882,18 +890,24 @@ const ChatAI: React.FC = () => {
         applyAgentEvent(sessionId, event, draft.message ?? openBubble(event), render)
       }, requestController.signal)
     } catch (error) {
+      // Reloading while the replay is running is the same lesson as above: the
+      // document left, the run did not, and the page after this one asks again.
+      if (leavingRef.current) return
       if (!draft.message) return
       const stopped = requestController.signal.aborted
       draft.message.agentStatus = stopped ? 'cancelled' : 'failed'
       draft.message.isError = !stopped
       if (!stopped) draft.message.content += `\n\n${error instanceof Error ? error.message : t('error.agent')}`
     } finally {
-      if (draft.message) {
+      cancelStreamRender()
+      streamPendingMessageRef.current = null
+      // A half-replayed answer must not become the stored transcript: the run may
+      // still be emitting, and the next page has to see the user message alone so
+      // it knows to rejoin.
+      if (!leavingRef.current && draft.message) {
         const finished: Message = { ...draft.message, isLoading: false }
         finished.approvals = finished.approvals?.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item)
         setApprovals(items => items.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item));
-        cancelStreamRender()
-        streamPendingMessageRef.current = null
         dispatch({ type: 'addMessages', messages: finished })
         storageMessages(finished, model)
         setIsLoading(false)
@@ -990,7 +1004,10 @@ const ChatAI: React.FC = () => {
     setShareTargetElement(null)
     localStorage.setItem('isNewCov', 'false')
 
-    if (lastMessage.agentStatus) await requestAgentReply(lastUserMessage, false)
+    // A retry is a new attempt, so it needs a new turn: the stored one was
+    // committed by the run that failed, and the server refuses to run it twice
+    // ("This turn is already committed"), which looked like the retry being broken.
+    if (lastMessage.agentStatus) await requestAgentReply({ ...lastUserMessage, agentTurnId: undefined }, false)
     else await requestAssistantReply(lastUserMessage, false, messages.slice(0, -2))
   }
 

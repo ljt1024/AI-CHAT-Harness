@@ -57,7 +57,11 @@ goes away (`pagehide`), and the abort used to write "network error" into the
 transcript, which the next page then restored — hiding the very run it should
 rejoin. Leaving now suppresses that write: no failure text, no assistant message
 in local storage, and the user's question stays on its own until the rejoin
-answers it.
+answers it. **Amended 2026-12-02**: this holds on both doors. The plain
+completion path had the same catch without the leaving check, which is why a
+reload in a non-agent conversation stored `TypeError: network error` as the
+answer; it now returns early too, and the message it would have written is gone
+because the run keeps producing on the server.
 
 ## Consequences
 
@@ -71,9 +75,17 @@ answers it.
   answer is ~1,200 frames. Measured locally at well under a second; the
   alternative — checkpointing a rendered transcript — would need a second
   projection of the same events.
-- The plain-chat door (`/api/chat/completions`) is a passthrough with no bus, no
-  session row and no trace, so it still dies with the page. Resuming it means
-  turning it into a run, which is a different (and larger) change than this one.
+- ~~The plain-chat door (`/api/chat/completions`) is a passthrough with no bus, no
+  session row and no trace, so it still dies with the page.~~ **Amended
+  2026-12-02**: the door now produces in a task of its own and publishes on the
+  same bus (`begin_stream`), keyed by the `sessionId` the browser already sends.
+  It keeps no session row and no turn — the completion is still not a run — but
+  a reloaded page can ask `/events?after=0&legacy=1` for the delta frames it
+  missed, and `after`/`legacy`/404 behave exactly as they do for a run. The live
+  response is that bus translated back into the OpenAI chunk shape, so both
+  renderers stay one-per-path instead of one-per-door. The bus entry occupies the
+  same `finished_runs` ring, so a busy plain-chat account can push an agent run's
+  replay out sooner; 16 entries is the budget either way.
 - One process still owns the bus: after a restart the endpoint honestly answers
   404, and the page shows the stored transcript instead of a resumable stream.
 - The stop button now has to be the only cancellation path, so the UI must not

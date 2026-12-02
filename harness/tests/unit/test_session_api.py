@@ -283,3 +283,44 @@ async def test_a_rejoining_page_replays_the_run_it_missed(tmp_path):
             native = (await client.get(f"/api/sessions/{session_id}/events?after=0")).text
             assert '"type": "content"' in native
             assert '"type": "delta"' not in native
+
+
+class SlowAnswer:
+    """Answers in two parts, so a reader can leave between them."""
+
+    async def chat_stream(self, req):
+        yield ContentDelta(text="first")
+        await asyncio.sleep(0.05)
+        yield ContentDelta(text=" second")
+        yield Done()
+
+
+async def test_a_plain_completion_outlives_the_tab_that_started_it(tmp_path):
+    """The completion door has no turn and no agent, but it still cannot die with the tab.
+
+    Before the bus, closing the response ended the provider stream, so a reload
+    stored "network error" over an answer that was never finished. The door now
+    produces in its own task and the same `/events` endpoint replays it.
+    """
+    gateway = ModelGateway()
+    gateway.register("deepseek", SlowAnswer())
+    app = create_app(Settings(_env_file=None, admin_password=TEST_PASSWORD,
+                              agentforge_workspace=tmp_path, sandbox_warm_size=0),
+                     make_store(), gateway)
+    async with app.router.lifespan_context(app):
+        async with AuthedClient(transport=httpx.ASGITransport(app=app),
+                                base_url="http://test") as client:
+            async with client.stream("POST", "/api/chat/completions", json={
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "sessionId": "plain-reload"}) as response:
+                assert response.status_code == 200
+                async for line in response.aiter_lines():
+                    if "first" in line:
+                        break  # the document goes away here
+            assert await wait_until(lambda: "plain-reload" not in app.state.runs)
+
+            replayed = (await client.get("/api/sessions/plain-reload/events?after=0&legacy=1")).text
+            assert '"type": "delta"' in replayed
+            # Both halves arrive: the provider loop kept reading after the tab left.
+            assert "first" in replayed and " second" in replayed
+            assert '"type": "done"' in replayed

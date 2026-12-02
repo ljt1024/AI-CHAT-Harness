@@ -30,6 +30,7 @@ from agentforge.capabilities import (MCPServerRequest, parse_servers, public_ser
 from agentforge.catalog import parse_catalog
 from agentforge.config import Settings
 from agentforge.context import ContextManager
+from agentforge.events import EventBus
 from agentforge.gateway.deepseek import DeepSeekAdapter
 from agentforge.gateway.registry import ModelGateway
 from agentforge.loop import Runtime
@@ -146,6 +147,23 @@ class AppDeps:
         while len(self.finished_runs) > self.FINISHED_RUN_LIMIT:
             stale, _ = self.finished_runs.popitem(last=False)
             self.session_owners.pop(stale, None)
+
+    def begin_stream(self, session_id, produce):
+        """Register a plain completion stream so a reloaded tab can rejoin it.
+
+        The completion door has no agent, no tools and no turn, but its stream is
+        still something a document teardown can take away. It gets the same bus
+        table as a run -- once here, `GET /sessions/{id}/events` replays it -- and
+        `produce` receives the bus so it can emit as it reads the provider.
+        """
+        if session_id in self.runs and not self.runs[session_id][1].done():
+            raise HTTPException(409, "Session already has an active run.")
+        self.session_owners[session_id] = self.owner_id()
+        bus = EventBus()
+        running = asyncio.create_task(produce(bus))
+        running.add_done_callback(lambda task: self.retire_run(session_id, task, bus))
+        self.runs[session_id] = (bus, running)
+        return bus, running
 
     def lookup_run(self, session_id):
         """Resolve a session to (bus, terminal) from active runs then finished ones."""
