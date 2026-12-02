@@ -68,6 +68,37 @@ skip unchanged files and restore missing or modified files after reconstruction.
 The model receives the selected SKILL.md and actual directory. Scripts execute only through
 run_command calls in Docker, never during import or on the host.
 
+### Built-in skills
+
+The deployment ships skills, so the catalogue is not empty on the first day. `config/skills/`
+holds one folder per skill; startup publishes each as a shared row (empty owner, `builtin: true`),
+re-read on every boot so an edited `SKILL.md` gets a new content id and the old row is retired.
+A missing directory is logged and changes nothing. Removals target the caller's own row, so a
+built-in answers 409 ("shared with every account") while an account that installed the same bytes
+can remove its own copy.
+
+| Skill | Use it for |
+| --- | --- |
+| `skill-creator` | writing or revising a skill: layout, limits, how to build and install it |
+| `skill-installer` | installing from a public GitHub folder, a workspace folder, or inline files |
+| `office-documents` | `.docx` / `.xlsx` / `.pptx` / PDF, including Chinese text in reportlab |
+| `data-charts` | reading CSV/XLSX with pandas and drawing matplotlib charts offline |
+
+Content is the contract: these describe the actual image (offline, no package manager,
+python-docx/openpyxl/python-pptx/reportlab/pandas/matplotlib installed), and `skills_dir`
+relocates the folder.
+
+### Picking a skill from the composer
+
+Typing `/` at the start of a word opens the catalogue for the current account: name, a one-line
+summary and a "built-in" badge, filtered by whatever follows the slash. Arrow keys move,
+Enter/Tab picks, Escape closes for that token. The pick becomes a chip above the input and the id
+joins the run's `skills`, so the instructions are injected and the files synced — the same
+selection the hidden panel would make. The list is only fetched for a signed-in account in agent
+mode: `/api/skills` refuses visitors, and an empty menu would read as "no skills" rather than
+"sign in". Attaching a skill to a conversation that started without a sandbox opens the same
+new-session dialog the panel does; removing one never does.
+
 ## Approval Policy
 
 When confirmation is required, the pending operation replaces the bottom chat composer instead

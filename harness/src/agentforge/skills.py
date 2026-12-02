@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -17,6 +18,8 @@ from agentforge.skill_sources import (DOC_LIMIT, FILE_LIMIT, PACKAGE_LIMIT,
 SKILL_TOOL_NAMES = ("list_skills", "load_skill", "install_skill", "delete_skill")
 # Installed IDs are "<name>-<12 hex>"; anything else must never reach a delete path.
 SKILL_ID_PATTERN = r"[a-z][a-z0-9-]{0,39}-[a-f0-9]{12}"
+
+logger = logging.getLogger(__name__)
 
 
 class SkillPackage(BaseModel):
@@ -100,27 +103,120 @@ def remove_synced_skill(root: Path, identity: str) -> bool:
     return True
 
 
+def describe_skill(files: dict[str, str]) -> str:
+    """One line about the skill, for the catalogue and the `/` menu.
+
+    The first 120 characters of SKILL.md used to be the summary, which pasted the
+    markdown title into the sentence and read like a truncated file rather than a
+    description. The first paragraph after the title is what the author wrote to
+    explain the skill, so that is the summary.
+    """
+    lines = [line.strip() for line in files.get("SKILL.md", "").splitlines()]
+    paragraph = []
+    for line in lines:
+        if not line:
+            if paragraph:
+                break
+            continue
+        # The title describes the skill by name already; the line under it says
+        # what it is for.
+        if not paragraph and line.startswith("#"):
+            continue
+        paragraph.append(line)
+        if len(" ".join(paragraph)) >= 120:
+            break
+    summary = re.sub(r"\s+", " ", " ".join(paragraph) or (lines[0] if lines else ""))
+    if len(summary) > 120:
+        # Cut between words: "…for a chart. Eve" reads like a typo, and the menu
+        # shows one line, so the ellipsis is doing the truncating.
+        head = summary[:120]
+        summary = (head.rsplit(" ", 1)[0] if " " in head else head).rstrip(" ,.;:—-") + "…"
+    return summary
+
+
 class SkillManager:
     def __init__(self, store):
         self.store = store
 
-    async def install(self, package: SkillPackage, provenance=None):
+    @staticmethod
+    def identity(package: SkillPackage) -> tuple[str, str]:
+        """Content digest and the id derived from it.
+
+        The same content installed twice is the same id, which is what lets the
+        built-in seed be idempotent and lets a user's copy coexist with the shared
+        one under a composite key instead of overwriting it.
+        """
         digest = hashlib.sha256(json.dumps(package.files, sort_keys=True).encode()).hexdigest()
-        return await self.store.put("skills", {"id": f"{package.name}-{digest[:12]}",
-            "name": package.name, "sha256": digest, "summary": package.files["SKILL.md"][:120],
+        return digest, f"{package.name}-{digest[:12]}"
+
+    async def install(self, package: SkillPackage, provenance=None):
+        digest, identity = self.identity(package)
+        return await self.store.put("skills", {"id": identity,
+            "name": package.name, "sha256": digest,
+            "summary": describe_skill(package.files),
             "files": package.files, "provenance": provenance or {"source": "upload"}})
+
+    async def seed_builtin(self, directory):
+        """Publish `directory` as shared, read-only skills.
+
+        Built-ins live under the empty owner, next to the built-in agent and the
+        MCP catalogue, so every account can load them and none can replace them.
+        The folder is the truth: a built-in whose content changed gets a new
+        content id, and the row left behind by the old content is removed here
+        rather than accumulating as a duplicate name in every catalogue.
+        """
+        root = Path(directory)
+        # A missing folder is not "no built-ins any more": a typo in the path would
+        # otherwise retire every published row. Absence is reported, not obeyed.
+        if not root.is_dir():
+            logger.warning("Built-in skills directory is missing: %s", root)
+            return []
+        published = []
+        for folder in sorted(path for path in root.iterdir() if path.is_dir()):
+            files = {}
+            for path in sorted(folder.rglob("*")):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                files[path.relative_to(folder).as_posix()] = path.read_text("utf-8")
+            try:
+                package = SkillPackage(name=folder.name, files=files)
+            except (ValidationError, UnicodeDecodeError, OSError) as exc:
+                logger.warning("Skipped built-in skill %s: %s", folder.name, exc)
+                continue
+            digest, identity = self.identity(package)
+            published.append(await self.store.put("skills", {"id": identity,
+                "name": package.name, "sha256": digest,
+                "summary": describe_skill(package.files), "files": package.files,
+                "provenance": {"source": "builtin"}, "builtin": True}, owner=""))
+        keep = [row["id"] for row in published]
+        stale = await self.store.db.skills.delete_many(
+            {"owner_id": "", "builtin": True, "id": {"$nin": keep}})
+        if stale.deleted_count:
+            logger.info("Retired %d built-in skill rows no longer on disk", stale.deleted_count)
+        return published
 
     async def catalog(self):
         # Scoped to the caller: two accounts can hold the same content-derived id,
         # and a list of everybody's skills would leak what other people installed.
+        # The shared tier brings the built-ins in; when an account installed the
+        # very same content, the two rows share an id and only one entry may be
+        # listed — the account's own, so that removing it is allowed.
         packages = await self.store.db.skills.find(
-            self.store.scope(), {"_id": 0, "id": 1, "name": 1, "summary": 1}
-        ).sort("name", 1).to_list(length=10000)
+            self.store.scope(), {"_id": 0, "id": 1, "name": 1, "summary": 1,
+                                 "builtin": 1, "owner_id": 1}
+        ).to_list(length=10000)
+        unique = {}
         for package in packages:
+            owned = bool(package.pop("owner_id", ""))
+            package["builtin"] = bool(package.get("builtin"))
+            if package["id"] not in unique or owned:
+                unique[package["id"]] = package
+        for package in unique.values():
             if "summary" not in package:
                 original = await self.store.get("skills", package["id"])
-                package["summary"] = original["files"]["SKILL.md"][:120]
-        return packages
+                package["summary"] = describe_skill(original["files"])
+        return sorted(unique.values(), key=lambda package: package["name"])
+
 
     async def packages(self, identities):
         packages = []
@@ -147,15 +243,26 @@ class SkillManager:
         return {"changed_files": changed}
 
     async def delete(self, identity):
-        """Remove an installed skill, refusing when a saved agent still selects it."""
-        package = await self.store.get("skills", identity)
+        """Remove an installed skill, refusing when a saved agent still selects it.
+
+        The owner filter names this account explicitly rather than going through
+        `scope()`: an id is the digest of the content, so an account that happened
+        to install the same skill as a built-in holds a row with the same id, and
+        a scoped delete could remove the shared one instead of its own.
+        """
+        owner = self.store.current_owner()
+        package = await self.store.db.skills.find_one(
+            {"id": identity, "owner_id": owner}, {"_id": 0})
         if package is None:
+            shared = await self.store.db.skills.find_one(
+                {"id": identity, "owner_id": ""}, {"_id": 0, "name": 1})
+            if shared is not None:
+                raise ValueError("Built-in skills are shared with every account and cannot be "
+                                 f"deleted: {shared['name']}")
             raise ValueError(f"Skill is not installed: {identity}")
         if await self.store.list("agents", {"skills": identity}):
             raise ValueError("Skill is referenced by a saved agent; remove it from that agent first.")
-        # The owner filter is not optional: the same content id can exist as two
-        # rows, and deleting "the" row would remove somebody else's copy.
-        await self.store.db.skills.delete_one({"id": identity, **self.store.scope()})
+        await self.store.db.skills.delete_one({"id": identity, "owner_id": owner})
         return package
 
 

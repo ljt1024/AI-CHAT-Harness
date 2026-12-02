@@ -556,5 +556,10 @@
   "trace.webSearch": "网页搜索",
   "trace.writeFile": "文件写入",
   "trace.writer": "写作智能体",
-  "trace.written": "已生成并写入文件：{file}"
+  "trace.written": "已生成并写入文件：{file}",
+  "input.skillMenu": "技能",
+  "input.skillMenuEmpty": "没有匹配的技能",
+  "input.skillMenuHint": "↑↓ 选择，Enter 确认，Esc 关闭。选中后本轮会加载它。",
+  "input.skillBuiltin": "内置",
+  "input.skillRemove": "移除技能「{name}」"
 }

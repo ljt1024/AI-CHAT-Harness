@@ -26,6 +26,7 @@ import { ArtifactPreviewPanel } from '@/features/agents/components/ArtifactPrevi
 import { PreviewTabBar } from '@/features/agents/components/PreviewTabBar';
 import { AgentPicker } from '@/features/agents/components/AgentPicker';
 import { useAgents } from '@/features/agents/hooks/useAgents';
+import { useSkillCatalog } from '@/features/agents/hooks/useSkillCatalog';
 import {
   buildContextMessages,
   cloneMessage,
@@ -204,6 +205,12 @@ const ChatAI: React.FC = () => {
   })
   const isImageModel = selectedModel?.supportsImageGeneration === true;
   const { agents: availableAgents } = useAgents();
+  // What the `/` menu may offer: the shared built-ins plus whatever this account
+  // installed. Guests cannot load a skill (it needs a sandbox and an account), so
+  // the list stays empty for them instead of showing a menu that refuses.
+  const skillOptions = useSkillCatalog(
+    Boolean(user) && isAgentMode && selectedModel?.supportsTools !== false,
+    skillCatalogVersion);
   // The bubble is signed by whatever actually answered: a stored agent, or the
   // model running the built-in one.
   const botName = availableAgents.find(agent => agent.id === selectedAgentId)?.name || selectedModelName;
@@ -257,6 +264,22 @@ const ChatAI: React.FC = () => {
     }
     if (next.skills.length) setSandbox(true);
     setCapabilities(next);
+  };
+  // Picking a skill from the `/` menu. Attaching one needs the sandbox, which a
+  // conversation that already started without it cannot switch to — that is the
+  // dialog `selectCapabilities` opens, and the new session inherits the selection.
+  const attachSkill = (id: string) => {
+    if (capabilities.skills.includes(id) || capabilities.skills.length >= 8) return;
+    selectCapabilities({ ...capabilities, skills: [...capabilities.skills, id] });
+  };
+  // Removing one only ever narrows the run, so it needs no new session.
+  const detachSkill = (id: string) => setCapabilities(current => ({
+    ...current, skills: current.skills.filter(item => item !== id) }));
+  const skillProps = {
+    skillOptions,
+    selectedSkills: capabilities.skills,
+    onSelectSkill: attachSkill,
+    onRemoveSkill: detachSkill,
   };
   const prepareSkillSession = () => {
     if (messages.length) setPendingSkillSession(capabilities);
@@ -971,6 +994,7 @@ const ChatAI: React.FC = () => {
                       onInputChange={handleInputChange}
                       onSubmit={handleSubmit}
                       onStopSSE={onStopSSE}
+                      {...skillProps}
                     />
                   </div>
                 ) : (
@@ -1033,6 +1057,7 @@ const ChatAI: React.FC = () => {
                   onInputChange={handleInputChange}
                   onSubmit={handleSubmit}
                   onStopSSE={onStopSSE}
+                  {...skillProps}
                 />
                 </div>
               )}

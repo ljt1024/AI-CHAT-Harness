@@ -103,7 +103,8 @@ async def test_installed_skill_respects_explicit_command_approval(tmp_path, dock
                 "scripts/run.py": "from pathlib import Path\nPath('/workspace/report.txt').write_text('42')\nprint(42)"}})
             assert installed.status_code == 201
             identity = installed.json()["data"]["id"]
-            assert (await client.get("/api/skills")).json()["data"][0]["files"]
+            listed = (await client.get("/api/skills")).json()["data"]
+            assert next(item for item in listed if item["id"] == identity)["files"]
             denied = await client.post("/api/agents/run", json={"input": "Run", "sessionId": "no-sandbox",
                                                                    "skills": [identity]})
             assert denied.status_code == 422
@@ -136,7 +137,9 @@ async def test_installed_skill_respects_explicit_command_approval(tmp_path, dock
             assert uninstalled.status_code == 200
             assert uninstalled.json()["data"]["removed_workspaces"] >= 1
             assert not (workspace / ".skills" / identity).exists()
-            assert (await client.get("/api/skills")).json()["data"] == []
+            # Built-ins stay: they are shared rows, not this account's installs.
+            remaining = (await client.get("/api/skills")).json()["data"]
+            assert all(item.get("builtin") for item in remaining)
 
 
 async def test_invalid_capabilities_fail_before_start(tmp_path):

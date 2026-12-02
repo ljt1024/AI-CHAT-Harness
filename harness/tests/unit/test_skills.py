@@ -5,7 +5,8 @@ from mongomock_motor import AsyncMongoMockClient
 from pydantic import ValidationError
 import pytest
 
-from agentforge.skills import (SkillManager, SkillPackage, SkillTool, remove_synced_skill)
+from agentforge.skills import (SkillManager, SkillPackage, SkillTool, describe_skill,
+    remove_synced_skill)
 from agentforge.store import MongoDBStore
 from agentforge.sandbox.docker_runner import DockerRunner
 
@@ -156,3 +157,110 @@ async def test_real_sandbox_syncs_files_larger_than_exec_argv_limit(tmp_path, do
         assert result.ok and result.output.strip() == str(len(payload))
     finally:
         await runner.destroy(box)
+
+
+def _builtin_folder(root, name, body):
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(body, encoding="utf-8")
+    return folder
+
+
+async def test_builtin_skills_are_seeded_shared_and_read_only(tmp_path):
+    """A fresh install should not answer "no skills" to every account.
+
+    The folder is the source of truth: seeding writes shared rows (empty owner),
+    marks them built-in, and refuses removal, because a shared row deleted by one
+    account disappears for all of them.
+    """
+    from agentforge.auth import current_user
+
+    _builtin_folder(tmp_path, "demo-skill", "# Demo\nDo the demo.")
+    store = MongoDBStore("", "test", client=AsyncMongoMockClient())
+    await store.setup()
+    manager = SkillManager(store)
+    assert len(await manager.seed_builtin(tmp_path)) == 1
+
+    rows = await store.db.skills.find({}, {"_id": 0}).to_list(length=10)
+    assert [(row["owner_id"], row["builtin"]) for row in rows] == [("", True)]
+    assert [entry["name"] for entry in await manager.catalog()] == ["demo-skill"]
+    assert (await manager.catalog())[0]["builtin"] is True
+
+    installed_id = rows[0]["id"]
+    for account in ("user_a", "user_b"):
+        token = current_user.set(account)
+        try:
+            assert [entry["id"] for entry in await manager.catalog()] == [installed_id]
+            with pytest.raises(ValueError, match="Built-in skills are shared"):
+                await manager.delete(installed_id)
+        finally:
+            current_user.reset(token)
+    assert await store.db.skills.count_documents({"id": installed_id}) == 1
+
+
+async def test_editing_a_builtin_retires_its_previous_content_id(tmp_path):
+    folder = _builtin_folder(tmp_path, "demo-skill", "# Demo\nFirst version.")
+    store = MongoDBStore("", "test", client=AsyncMongoMockClient())
+    await store.setup()
+    manager = SkillManager(store)
+    first = (await manager.seed_builtin(tmp_path))[0]["id"]
+    (folder / "SKILL.md").write_text("# Demo\nSecond version.", encoding="utf-8")
+    second = (await manager.seed_builtin(tmp_path))[0]["id"]
+
+    assert first != second
+    assert [row["id"] for row in await store.db.skills.find({}).to_list(length=10)] == [second]
+
+
+async def test_a_missing_builtin_directory_does_not_retire_what_is_published(tmp_path):
+    _builtin_folder(tmp_path, "demo-skill", "# Demo\nBody.")
+    store = MongoDBStore("", "test", client=AsyncMongoMockClient())
+    await store.setup()
+    manager = SkillManager(store)
+    await manager.seed_builtin(tmp_path)
+
+    assert await manager.seed_builtin(tmp_path / "typo") == []
+    assert await store.db.skills.count_documents({"builtin": True}) == 1
+
+
+async def test_an_account_can_remove_its_own_copy_of_a_builtin(tmp_path):
+    """Same content means the same id, so deletion must name the owner.
+
+    A scoped delete would match the shared row as well and take the built-in away
+    from everybody; the account's own row is the only one it may remove.
+    """
+    from agentforge.auth import current_user
+
+    _builtin_folder(tmp_path, "demo-skill", "# Demo\nBody.")
+    store = MongoDBStore("", "test", client=AsyncMongoMockClient())
+    await store.setup()
+    manager = SkillManager(store)
+    shared = (await manager.seed_builtin(tmp_path))[0]
+
+    token = current_user.set("user_a")
+    try:
+        own = await manager.install(SkillPackage(name="demo-skill",
+            files={"SKILL.md": "# Demo\nBody."}))
+        assert own["id"] == shared["id"]
+        assert len(await manager.catalog()) == 1
+        assert (await manager.catalog())[0]["builtin"] is False
+        await manager.delete(own["id"])
+        assert await store.db.skills.count_documents({"owner_id": "user_a"}) == 0
+        assert (await manager.catalog())[0]["builtin"] is True
+    finally:
+        current_user.reset(token)
+
+
+def test_a_skill_summary_is_its_first_paragraph_not_its_title():
+    """The `/` menu shows one line per skill, so it has to read like a sentence.
+
+    Taking the first 120 characters of SKILL.md pasted the markdown title into the
+    body and cut a word in half; this pins the paragraph instead.
+    """
+    summary = describe_skill({"SKILL.md":
+        "# Creating a skill\n\nUse this when the user asks you to create one.\n\nDetails follow."})
+    assert summary == "Use this when the user asks you to create one."
+    assert describe_skill({"SKILL.md": "# Only a title"}) == "# Only a title"
+    assert len(describe_skill({"SKILL.md": "# T\n\n" + "x" * 400})) == 121
+    # A sentence that runs long is cut between words, not through one.
+    words = describe_skill({"SKILL.md": "# T\n\n" + "alpha " * 40})
+    assert words.endswith("…") and not words.endswith("alph…")

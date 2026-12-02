@@ -173,14 +173,18 @@ async def test_agents_sessions_and_traces_do_not_cross_accounts(service):
 async def test_the_same_skill_content_installs_separately(service):
     app, store, _ = service
     package = {"name": "shared-demo", "files": {"SKILL.md": "# Shared\n\nSame bytes."}}
+    # Built-in skills are shared rows, so every account sees them; what must not
+    # cross accounts is what someone installed themselves.
+    def owned(data):
+        return [item for item in data if not item.get("builtin")]
     async with client_for(app) as first:
         assert (await first.post("/api/skills", json=package)).status_code == 201
         async with client_for(app) as second:
             await login(second, SECOND_USER)
-            assert (await second.get("/api/skills")).json()["data"] == []
+            assert owned((await second.get("/api/skills")).json()["data"]) == []
             assert (await second.post("/api/skills", json=package)).status_code == 201
-            mine = (await first.get("/api/skills")).json()["data"]
-            theirs = (await second.get("/api/skills")).json()["data"]
+            mine = owned((await first.get("/api/skills")).json()["data"])
+            theirs = owned((await second.get("/api/skills")).json()["data"])
     assert len(mine) == 1 and len(theirs) == 1
     assert mine[0]["id"] == theirs[0]["id"], "the id is content-derived, the row is per owner"
     rows = await store.db.skills.count_documents({"id": mine[0]["id"]})
@@ -189,7 +193,7 @@ async def test_the_same_skill_content_installs_separately(service):
         await login(second, SECOND_USER)
         assert (await second.delete(f"/api/skills/{theirs[0]['id']}")).status_code == 200
         async with client_for(app) as first:
-            assert len((await first.get("/api/skills")).json()["data"]) == 1, \
+            assert len(owned((await first.get("/api/skills")).json()["data"])) == 1, \
                 "B deleting its copy must leave A's alone"
 
 

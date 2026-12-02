@@ -106,6 +106,13 @@ def build_lifespan(deps: AppDeps):
             finally:
                 if planted is not None:
                     current_user.reset(planted)
+            # Built-in skills are shared rows, so the catalogue answers every
+            # account on its first day instead of looking like a feature nobody
+            # has. They are re-read from disk here, which is also how an edited
+            # SKILL.md replaces the previous content id.
+            seeded = await deps.skill_manager.seed_builtin(settings.skills_dir)
+            if seeded:
+                logger.info("Published %d built-in skills", len(seeded))
             app.state.ready = True
         except Exception:
             logger.warning("MongoDB unavailable; data endpoints return 503.", exc_info=True)

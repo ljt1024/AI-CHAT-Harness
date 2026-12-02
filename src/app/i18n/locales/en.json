@@ -556,5 +556,10 @@
   "trace.webSearch": "Web search",
   "trace.writeFile": "File write",
   "trace.writer": "Writing agent",
-  "trace.written": "Generated and saved file: {file}"
+  "trace.written": "Generated and saved file: {file}",
+  "input.skillMenu": "Skills",
+  "input.skillMenuEmpty": "No matching skill",
+  "input.skillMenuHint": "↑↓ to move, Enter to pick, Esc to close. The skill loads for this turn.",
+  "input.skillBuiltin": "Built-in",
+  "input.skillRemove": "Remove skill “{name}”"
 }

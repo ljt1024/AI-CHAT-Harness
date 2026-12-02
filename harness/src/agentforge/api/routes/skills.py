@@ -20,8 +20,17 @@ def build_router(d: AppDeps) -> APIRouter:
         ready()
         uid = owner_id()
         packages = await store.list("skills", owner=uid)
+        # Built-ins come in through the shared tier. An account that installed the
+        # same content holds a row with the same content-derived id, so keep one
+        # entry per id and prefer the caller's own — that is the one it can remove.
+        unique = {}
+        for package in packages:
+            owned = package.get("owner_id") == uid
+            if package["id"] not in unique or owned:
+                unique[package["id"]] = package
+        ordered = sorted(unique.values(), key=lambda package: package["name"])
         return {"code": 200, "data": [{k: v for k, v in p.items() if k != "files"}
-            | {"files": list(p["files"])} for p in packages]}
+            | {"files": list(p["files"])} for p in ordered]}
 
     @router.post("/api/skills", status_code=201)
     async def install_skill(package: SkillPackage):

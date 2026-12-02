@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # operator chose, which is why installing from it cannot point the host at an
     # address a user picked.
     mcp_catalog: Path = Path("../config/mcp_catalog.json")
+    # One folder per built-in skill. Seeded as shared rows on every boot, so the
+    # catalogue is never empty for a fresh account; the folder is the truth.
+    skills_dir: Path = Path("../config/skills")
     agentforge_workspace: Path = Path("../.agentforge/workspaces")
     # Uploads are the one place where a request body is written to disk, so the
     # three limits that bound it are configuration, not constants: an operator

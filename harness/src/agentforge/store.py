@@ -41,6 +41,16 @@ class MongoDBStore:
             pass
         await self.db[collection].create_index([("owner_id", 1), ("id", 1)], unique=True)
 
+    def current_owner(self) -> str:
+        """The account in context, or "" outside a request.
+
+        A caller that needs to touch one specific row — deleting the caller's own
+        copy rather than a shared one that shares its content-addressed id — has
+        to name the owner instead of relying on `scope()`, which deliberately
+        widens to include the shared tier.
+        """
+        return current_user.get()
+
     def scope(self, owner: str | None = None) -> dict:
         if owner is None:
             owner = current_user.get()

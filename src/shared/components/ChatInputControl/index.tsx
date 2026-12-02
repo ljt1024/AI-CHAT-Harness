@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLanguage } from '@/app/providers/LanguageContext';
 import { useMessagePop } from '@/shared/components/MessagePop';
+import type { SkillOption } from '@/shared/types/skill';
 import './index.css';
 
 const CONTEXT_RING_LENGTH = 2 * Math.PI * 7.5;
@@ -51,6 +52,12 @@ interface ChatInputControlProps {
   isAgentMode?: boolean;
   onToggleAgentMode?: () => void;
   onCreateImage?: () => void;
+  /** Skills a signed-in account may attach to this run; empty hides the `/` menu. */
+  skillOptions?: SkillOption[];
+  /** Skills already attached to the next run, shown as chips above the textarea. */
+  selectedSkills?: string[];
+  onSelectSkill?: (id: string) => void;
+  onRemoveSkill?: (id: string) => void;
   variant?: 'bottom' | 'welcome';
 }
 
@@ -75,13 +82,48 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
   onUploadFile,
   onRemoveUploadedFile,
   onToggleThinking,
-  variant = 'bottom', isAgentMode = false, onToggleAgentMode, onCreateImage
+  variant = 'bottom', isAgentMode = false, onToggleAgentMode, onCreateImage,
+  skillOptions = [], selectedSkills = [], onSelectSkill, onRemoveSkill
 }) => {
   const hasInput = inputText.trim().length > 0
   const formRef = useRef<HTMLFormElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const { t } = useLanguage()
   const messagePop = useMessagePop()
+
+  // "/" opens the skill list, but only as the first character of a word: an
+  // address or a path in the middle of a sentence must stay text. Everything the
+  // menu does is derived from the text, so there is no open/closed state to get
+  // out of sync — the token disappearing is what closes it.
+  const slash = /(^|\s)\/([^\s/]*)$/.exec(inputText)
+  const slashQuery = slash ? slash[2] : null
+  const slashStart = slash ? inputText.length - slash[2].length - 1 : -1
+  // Escape closes the menu for this exact token; typing anything else reopens it.
+  const [dismissedFor, setDismissedFor] = useState('')
+  const tokenKey = slashQuery === null ? '' : `${slashStart}:${slashQuery}`
+  const [active, setActive] = useState(0)
+  const canPick = Boolean(skillOptions.length && onSelectSkill && !isLoading)
+  const matches = slashQuery === null ? [] : skillOptions.filter(skill => {
+    const query = slashQuery.toLowerCase()
+    return !query || skill.name.toLowerCase().includes(query)
+      || (skill.summary || '').toLowerCase().includes(query)
+      || skill.id.toLowerCase().includes(query)
+  }).slice(0, 6)
+  const menuOpen = canPick && slashQuery !== null && dismissedFor !== tokenKey
+  useEffect(() => { setActive(0) }, [tokenKey])
+
+  const skillName = (id: string) => skillOptions.find(skill => skill.id === id)?.name
+    || id.replace(/-[0-9a-f]{12}$/, '')
+  const pickSkill = (skill: SkillOption) => {
+    // Remove the "/query" token the menu was opened for, so the textarea keeps
+    // only the question and the skill rides along as a chip instead. The token is
+    // anchored at the end, so nothing can follow it.
+    onInputChange(inputText.slice(0, slashStart).trimEnd())
+    onSelectSkill?.(skill.id)
+    setDismissedFor('')
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
 
   const isImageFile = (file: File) => {
     if (file.type.startsWith('image/')) return true
@@ -114,6 +156,30 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
 
   const onTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const nativeEvent = e.nativeEvent as KeyboardEvent
+    if (menuOpen) {
+      if (e.key === 'ArrowDown' && matches.length) {
+        e.preventDefault()
+        setActive(index => (index + 1) % matches.length)
+        return
+      }
+      if (e.key === 'ArrowUp' && matches.length) {
+        e.preventDefault()
+        setActive(index => (index - 1 + matches.length) % matches.length)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setDismissedFor(tokenKey)
+        return
+      }
+      // Enter is the send key, so an open menu has to claim it first: picking a
+      // skill is the more specific intent while the list is on screen.
+      if ((e.key === 'Enter' || e.key === 'Tab') && matches.length && !nativeEvent.isComposing) {
+        e.preventDefault()
+        pickSkill(matches[Math.min(active, matches.length - 1)])
+        return
+      }
+    }
     if (e.key !== 'Enter' || e.shiftKey || nativeEvent.isComposing) return
     e.preventDefault()
     formRef.current?.requestSubmit()
@@ -152,6 +218,7 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
           </div>
           <div className="input-center">
             <textarea
+              ref={textareaRef}
               value={inputText}
               onChange={(e) => onInputChange(e.target.value)}
               onKeyDown={onTextareaKeyDown}
@@ -162,6 +229,44 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
             />
           </div>
         </div>
+        {menuOpen && (
+          <div className="skill-menu" role="listbox" aria-label={t('input.skillMenu')}>
+            <div className="skill-menu-head">{t('input.skillMenu')}</div>
+            {matches.length === 0 && <div className="skill-menu-empty">{t('input.skillMenuEmpty')}</div>}
+            {matches.map((skill, index) => (
+              <button
+                key={skill.id}
+                type="button"
+                role="option"
+                aria-selected={index === active}
+                className={`skill-menu-item ${index === active ? 'is-active' : ''}`.trim()}
+                // mousedown would blur the textarea and close the menu before the
+                // click lands, so the pick happens on press, not on click.
+                onMouseDown={(event) => { event.preventDefault(); pickSkill(skill) }}
+              >
+                <span className="skill-menu-name">{skill.name}
+                  {skill.builtin && <span className="skill-menu-badge">{t('input.skillBuiltin')}</span>}
+                </span>
+                <span className="skill-menu-summary">{skill.summary}</span>
+              </button>
+            ))}
+            <div className="skill-menu-hint">{t('input.skillMenuHint')}</div>
+          </div>
+        )}
+        {selectedSkills.length > 0 && (
+          <div className="skill-chips">
+            {selectedSkills.map(id => (
+              <span className="skill-chip" key={id}>
+                <span className="skill-chip-name">{skillName(id)}</span>
+                {onRemoveSkill && (
+                  <button type="button" className="skill-chip-remove"
+                    aria-label={t('input.skillRemove', { name: skillName(id) })}
+                    onClick={() => onRemoveSkill(id)}>×</button>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
         {supportsFileUpload && (uploadedFiles.length > 0 || isUploadingFile) && (
           <div className="uploaded-file-list">
             {uploadedFiles.map((file) => (
