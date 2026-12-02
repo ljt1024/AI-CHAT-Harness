@@ -44,10 +44,17 @@ class MongoDBStore:
     def scope(self, owner: str | None = None) -> dict:
         if owner is None:
             owner = current_user.get()
-        # An empty owner means a system path: startup, migration, a health probe.
-        # Only the explicitly shared resources (the built-in agent) carry ""
-        # as a stored owner, so this also lets every account read them.
-        return {"owner_id": {"$in": [owner, ""]}} if owner else {}
+        if owner:
+            return {"owner_id": {"$in": [owner, ""]}}
+        # No account in context. Failing closed matters because the alternative is
+        # silent: a caller that forgot both the argument and the request context
+        # used to read every account's rows, and nothing about that looked wrong
+        # from the outside. Without an owner this is the shared tier — the
+        # built-in agent, the MCP catalogue — which lives under `owner_id: ""`.
+        # A path that genuinely spans accounts (start-up reconciliation) reaches
+        # for `store.db` and writes the unscoped query itself, where the reader
+        # can see it.
+        return {"owner_id": ""}
 
     async def put(self, collection: str, document: dict, owner: str | None = None):
         data = deepcopy(document)

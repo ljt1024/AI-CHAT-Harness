@@ -75,5 +75,5 @@ async def test_truncated_response_recovers_before_approved_docker_write(tmp_path
                 assert (workspace / "index.html").exists() is approved
                 if approved:
                     assert (workspace / "index.html").read_text() == "<!doctype html><title>verified</title>"
-                tool_calls = await store.list("tool_calls")
+                tool_calls = await store.list("tool_calls", owner=client.user_id)
                 assert len(tool_calls) == 1 and tool_calls[0]["result"]["ok"] is approved

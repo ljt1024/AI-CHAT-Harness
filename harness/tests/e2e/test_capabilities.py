@@ -204,7 +204,7 @@ async def test_agent_discovers_loads_and_executes_skill_without_preselection(tmp
             assert loaded["skill_id"] == identity and loaded["sessionId"] == "auto-skills"
             assert [c["call"]["name"] for c in trace["tool_calls"]] == ["list_skills", "load_skill", "run_command"]
             assert all(c["result"]["ok"] for c in trace["tool_calls"])
-            session = await store.get("sessions", "auto-skills")
+            session = await store.get("sessions", "auto-skills", owner=client.user_id)
             assert session["loaded_skills"] == [identity]
             workspace = app.state.sandbox_pool.workspaces["auto-skills"].root
             assert (workspace / "autonomous.txt").read_text() == "42"

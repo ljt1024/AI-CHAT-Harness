@@ -17,6 +17,11 @@ class AuthedClient(httpx.AsyncClient):
     """An ASGI client that logs the test account in on first request."""
 
     _logged_in = False
+    # The account this client is signed in as. A test that asserts on stored rows
+    # passes this as `owner=`: the store fails closed without one, so reading
+    # across accounts is not something a test can rely on by accident — and an
+    # isolation test that did would pass for the wrong reason.
+    user_id = ""
 
     async def send(self, request: httpx.Request, **kwargs):
         if not self._logged_in:
@@ -29,6 +34,7 @@ class AuthedClient(httpx.AsyncClient):
             if login.status_code != 200:
                 raise AssertionError(
                     f"Test login failed: {login.status_code} {login.text[:200]}")
+            self.user_id = login.json()["data"]["id"]
             # The request was built before the cookie existed, and httpx writes
             # cookies into the headers at build time, so it has to be added now.
             cookie = "; ".join(f"{item.name}={item.value}" for item in self.cookies.jar)

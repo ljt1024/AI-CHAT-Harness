@@ -69,7 +69,7 @@ async def test_create_run_approve_and_trace(tmp_path, approved, isolated):
             assert (workspace / "result.txt").exists() is approved
             if isolated:
                 assert not (tmp_path / session_id / "result.txt").exists()
-            assert (await store.get("sessions", session_id))["isolated"] is isolated
+            assert (await store.get("sessions", session_id, owner=client.user_id))["isolated"] is isolated
             trace = (await client.get(f"/api/traces/{session_id}")).json()["traces"][0]
             assert len(trace["turns"]) == 2
             assert trace["turns"][0]["middleware"]["middleware"]

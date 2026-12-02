@@ -164,13 +164,13 @@ async def test_session_delete_removes_derived_data(tmp_path):
             session_id = started.json()["session_id"]
             # Let the run finish so it leaves a trace, turns and a session behind.
             assert await wait_until(lambda: session_id not in app.state.runs)
-            assert await store.get("sessions", session_id)
-            assert await store.list("traces", {"sessionId": session_id})
+            assert await store.get("sessions", session_id, owner=client.user_id)
+            assert await store.list("traces", {"sessionId": session_id}, owner=client.user_id)
 
             assert (await client.get("/api/sessions")).status_code == 200
             assert (await client.delete(f"/api/sessions/{session_id}")).status_code == 200
-            assert await store.get("sessions", session_id) is None
-            assert not await store.list("traces", {"sessionId": session_id})
+            assert await store.get("sessions", session_id, owner=client.user_id) is None
+            assert not await store.list("traces", {"sessionId": session_id}, owner=client.user_id)
             assert (await client.delete(f"/api/sessions/{session_id}")).status_code == 404
 
 

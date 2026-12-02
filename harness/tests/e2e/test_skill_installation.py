@@ -64,7 +64,7 @@ async def test_install_approval_precedes_download_and_catalog_changes(tmp_path, 
                         break
                     await asyncio.sleep(0.01)
                 assert app.state.approvals.pending
-                assert not fetched and not await store.list("skills")
+                assert not fetched and not await store.list("skills", owner=client.user_id)
                 identity = next(iter(app.state.approvals.pending))
                 response = await client.post(f"/api/approvals/{identity}", json={"approved": approved})
                 assert response.status_code == 200
@@ -74,7 +74,7 @@ async def test_install_approval_precedes_download_and_catalog_changes(tmp_path, 
                     run.cancel()
                     await asyncio.gather(run, return_exceptions=True)
             assert bool(fetched) is approved
-            assert bool(await store.list("skills")) is approved
+            assert bool(await store.list("skills", owner=client.user_id)) is approved
             events = [json.loads(line[6:]) for line in result.text.splitlines() if line.startswith("data: ")]
             assert any(e["type"] == "skill_installed" for e in events) is approved
             assert events[-1]["type"] == "done"
@@ -147,7 +147,7 @@ async def test_agent_can_install_load_and_run_in_one_task(tmp_path, docker_clien
                     for identity, future in list(app.state.approvals.pending.items()):
                         if identity not in decisions and not future.done():
                             if not decisions:
-                                assert not await store.list("skills")
+                                assert not await store.list("skills", owner=client.user_id)
                             decisions.add(identity)
                             response = await client.post(f"/api/approvals/{identity}", json={"approved": True})
                             assert response.status_code == 200
@@ -158,7 +158,7 @@ async def test_agent_can_install_load_and_run_in_one_task(tmp_path, docker_clien
                     run.cancel()
                     await asyncio.gather(run, return_exceptions=True)
             assert len(decisions) == 1
-            assert [a["tool"] for a in await store.list("approvals")] == ["install_skill"]
+            assert [a["tool"] for a in await store.list("approvals", owner=client.user_id)] == ["install_skill"]
             assert '"type": "skill_installed"' in result.text and '"type": "skill_loaded"' in result.text
             workspace = app.state.sandbox_pool.workspaces["install-run"].root
             assert (workspace / "installed-run.txt").read_text() == "42"

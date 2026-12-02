@@ -39,8 +39,8 @@ async def test_multiple_docker_commands_finish_without_human_intervention(tmp_pa
             assert events[-1]["type"] == "done"
             assert events[-1]["result"]["stop_reason"] == "completed"
             assert not any(e["type"] == "await_approval" for e in events)
-            assert not await store.list("approvals")
-            calls = await store.list("tool_calls")
+            assert not await store.list("approvals", owner=client.user_id)
+            calls = await store.list("tool_calls", owner=client.user_id)
             assert len(calls) == 3 and all(c["result"]["ok"] for c in calls)
             artifact = events[-1]["result"]["artifacts"][0]
             downloaded = await client.get(artifact["downloadPath"])

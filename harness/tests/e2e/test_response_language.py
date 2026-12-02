@@ -53,12 +53,12 @@ async def test_language_policy_reaches_every_model_call(tmp_path, agent_mode, pr
                 events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
                 assert events[-1]["type"] == "done"
                 assert len(requests) == 2
-                trace = (await store.list("traces", {"sessionId": "language-test"}))[0]
-                turns = sorted(await store.list("turns", {"trace_id": trace["id"]}), key=lambda t: t["index"])
+                trace = (await store.list("traces", {"sessionId": "language-test"}, owner=client.user_id))[0]
+                turns = sorted(await store.list("turns", {"trace_id": trace["id"]}, owner=client.user_id), key=lambda t: t["index"])
                 for turn, request in zip(turns, requests, strict=True):
                     assert turn["model_messages"] == request.messages
                     assert "list_skills" in turn["enabled_tools"]
-                stored = await store.get("sessions", "language-test")
+                stored = await store.get("sessions", "language-test", owner=client.user_id)
                 assert not any(m["role"] == "system" for m in stored["history"])
             else:
                 response = await client.post("/api/chat/completions", json={
