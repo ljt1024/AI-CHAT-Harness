@@ -44,13 +44,24 @@ with `legacy=1` because one renderer handles both: replayed frames and live ones
 must draw the same bubble, or coming back would show a different transcript from
 staying. Without the flag the endpoint keeps ADR-0002's native event names.
 
-**The page rejoins when, and only when, a reply is missing.** The fingerprint of
-a run that outlived its tab is a transcript whose last message is the reader's
-own — the assistant bubble is written to local storage only when the turn ends.
-On mount the page sees that and attaches; if the server has nothing for the
-session (a restart, or a finished run already evicted) it answers 404 and the
-page stays quiet rather than showing an empty spinner. The bubble is created
-with the first replayed frame, so a 404 leaves nothing behind.
+**The page rejoins a turn it was told about, not one it guessed.** The first
+version inferred the missing reply from the transcript: the assistant bubble is
+written to local storage only when the turn ends, so a tail that was the
+reader's own message meant "a run outlived this page". That inference is wrong
+often enough to be useless. A teardown can race the storage write and leave a
+failure bubble at the tail; a retry starts a turn without storing the question
+at all; and the same transcript can be read by a page that has no idea which
+turn was in flight. **Amended 2026-12-02**: the page now writes down the turn it
+is waiting on (`chat.pendingTurn.<session>`) before the request goes out, and the
+next page reads that record instead of the tail. The tail only decides shape --
+if it is a failure bubble, the replay replaces it once the server proves it has
+the turn; if it is a good answer for the same turn, the replay is skipped so the
+answer is not printed twice. Both doors keep the record: the agent run stores
+its `turnId`, the completion door stores just its timestamp, and both clear it
+when the turn ends in view or when `/events` answers 404, so an old conversation
+does not ask about a run nobody remembers. The record expires after 20 minutes
+(a run may live 900s), which keeps a tab abandoned yesterday from replaying an
+answer today.
 
 **A dying page is not a failed turn.** The stream is aborted when the document
 goes away (`pagehide`), and the abort used to write "network error" into the

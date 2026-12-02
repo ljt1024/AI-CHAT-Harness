@@ -140,6 +140,48 @@ export const ensureAgentTurnId = (message: Message): string => {
     return turnId
 }
 
+// A turn this page is waiting on. The assistant bubble only reaches storage when
+// the turn ends, so a page killed mid-answer leaves no record of the question it
+// was answering -- the transcript can even end with an older reply, or with a
+// failure bubble written by a teardown race. Writing the turn down when it
+// starts is the honest record: whichever page comes back reads it and asks the
+// server for the rest, whatever the transcript happens to end with.
+export interface PendingTurn {
+    turnId?: string;
+    startedAt: number;
+}
+
+// Longer than the 900s a run may live, short enough that a tab abandoned
+// yesterday does not make today's page replay an answer it already has.
+const PENDING_TURN_TTL = 20 * 60 * 1000
+
+export const rememberPendingTurn = (sessionId: string, turnId?: string): void => {
+    if (!sessionId) return
+    localStorage.setItem(`chat.pendingTurn.${sessionId}`,
+        JSON.stringify({ turnId, startedAt: Date.now() }))
+}
+
+export const readPendingTurn = (sessionId: string): PendingTurn | null => {
+    if (!sessionId) return null
+    const key = `chat.pendingTurn.${sessionId}`
+    try {
+        const stored = JSON.parse(localStorage.getItem(key) || 'null') as PendingTurn | null
+        if (!stored || typeof stored.startedAt !== 'number'
+            || Date.now() - stored.startedAt > PENDING_TURN_TTL) {
+            localStorage.removeItem(key)
+            return null
+        }
+        return stored
+    } catch {
+        localStorage.removeItem(key)
+        return null
+    }
+}
+
+export const forgetPendingTurn = (sessionId: string): void => {
+    if (sessionId) localStorage.removeItem(`chat.pendingTurn.${sessionId}`)
+}
+
 // 删除当前会话最后一条AI消息（用于重试）
 export const removeLastAssistantMessage = (): Message | null => {
     let localMessages = getLoclMessages()

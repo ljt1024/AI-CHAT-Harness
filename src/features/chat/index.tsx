@@ -10,7 +10,7 @@ import ArrowDownIcon from '@/shared/assets/arrowDown.svg?react';
 import { useChat, useChatDispatch } from '@/app/providers/ChatContext';
 import { useAuth } from '@/app/providers/AuthContext';
 import { useLanguage } from '@/app/providers/LanguageContext';
-import { newChat, storageMessages, ensureAgentTurnId, removeLastAssistantMessage, Message, getSelectId, getMessageByCovId } from '@/shared/utils/localMessages'
+import { newChat, storageMessages, ensureAgentTurnId, removeLastAssistantMessage, rememberPendingTurn, readPendingTurn, forgetPendingTurn, Message, getSelectId, getMessageByCovId } from '@/shared/utils/localMessages'
 import { MODEL_STORAGE_KEY, AGENT_STORAGE_KEY, SHOW_SANDBOX_AND_SKILLS_UI } from './constants';
 import { SSEData } from './types';
 import { useChatModels } from './hooks/useChatModels';
@@ -48,6 +48,10 @@ const canAutoOpenPreview = () => window.matchMedia('(min-width: 1101px)').matche
 
 const ChatAI: React.FC = () => {
   const controllerRef = useRef<AbortController | null>(null);
+  // A page that produced a turn of its own already knows what became of it, so
+  // it never asks the server to replay one -- that would delete the bubble it
+  // just rendered a failure into.
+  const startedTurnRef = useRef(false);
   // Set the moment the document starts going away, so a stream torn down by a
   // reload is not reported as a failed turn: the run is still alive on the
   // server, and the next page collects it.
@@ -565,6 +569,13 @@ const ChatAI: React.FC = () => {
         requestBody.fileId = firstAttachment.fileId
       }
 
+      // Written down before the request goes out: if this document dies while
+      // the answer is still being produced, the next page needs a reason to ask
+      // the server for it -- the transcript alone cannot tell a killed turn from
+      // an answered one.
+      startedTurnRef.current = true
+      const plainSessionId = getSelectId()
+      if (plainSessionId) rememberPendingTurn(plainSessionId)
       const response = await fetch(chatApiUrl, {
         signal: requestController.signal,
         method: 'POST',
@@ -660,6 +671,8 @@ const ChatAI: React.FC = () => {
       flushAssistantRender()
       reader.releaseLock();
       storageMessages(cloneMessage(assistantMessage), currentConversationModel)
+      // The answer is on disk, so there is nothing left to rejoin.
+      forgetPendingTurn(getSelectId() || '')
     } catch (error: any) {
       // A reload is not a failure. The document teardown is what tore this stream
       // down; the server kept producing and the next page rejoins through
@@ -683,6 +696,8 @@ const ChatAI: React.FC = () => {
       streamPendingMessageRef.current = null;
       dispatch({ type: 'addMessages', messages: cloneMessage(assistantMessage) });
       storageMessages(cloneMessage(assistantMessage), currentConversationModel);
+      // The failure is in the transcript now, so a reload has nothing to fetch.
+      forgetPendingTurn(getSelectId() || '')
     } finally {
       scrollToBottom()
       setIsLoading(false);
@@ -797,6 +812,10 @@ const ChatAI: React.FC = () => {
     localStorage.setItem(`chat.agent.${sessionId}`, selectedAgentId);
     const turnId = ensureAgentTurnId(userMessage)
     userMessage = { ...userMessage, agentTurnId: turnId }
+    startedTurnRef.current = true
+    // Same reason as the completion door: the bubble is only stored when the
+    // turn ends, so the turn itself has to be recorded before it starts.
+    rememberPendingTurn(sessionId, turnId)
     const model = { id: selectedModelId, name: selectedModelName }
     setLiveFiles({ sessionId, files: [] });
     const requestController = new AbortController()
@@ -846,6 +865,8 @@ const ChatAI: React.FC = () => {
       if (!leavingRef.current) {
         dispatch({ type: 'addMessages', messages: assistant })
         storageMessages(assistant, model)
+        // Answered or failed in full view: the next page has nothing to rejoin.
+        forgetPendingTurn(sessionId)
         setIsLoading(false)
         dispatch({ type: 'getCovList' })
       }
@@ -853,14 +874,32 @@ const ChatAI: React.FC = () => {
     }
   }
 
-  // A tab killed mid-answer leaves a user message with no reply behind, because
-  // the assistant bubble is only written to local storage when the turn ends.
-  // That is the fingerprint of a run that outlived the page: ask the server
-  // whether it still has the turn and rebuild the bubble from the replay.
+  // A turn that outlived its page has to be asked for by name, not guessed from
+  // the transcript. Two things can be true after a reload: the page died before
+  // the answer was stored (transcript ends on the question), or the teardown
+  // raced the storage write and left a failure bubble behind -- and a retry does
+  // not store the question at all, so the transcript can end with an older
+  // reply. The pending-turn record covers all three; the transcript tail only
+  // decides whether the replayed bubble replaces one or sits beside it.
   const resumedSessionsRef = useRef('');
-  const resumeMissedRun = async (sessionId: string) => {
+  const resumeMissedRun = async (sessionId: string, pendingTurnId?: string) => {
     if (resumedSessionsRef.current === sessionId) return
     resumedSessionsRef.current = sessionId
+    const tail = messages[messages.length - 1]
+    const tailIsAnswer = tail?.role === 'assistant' && !tail.isError && tail.agentStatus !== 'failed' && !tail.isLoading
+    const tailIsThisTurn = Boolean(pendingTurnId) && tail?.role === 'assistant' && tail.agentTurnId === pendingTurnId
+    const tailIsFailure = tail?.role === 'assistant' && (tail.isError || tail.agentStatus === 'failed')
+    // The answer of this turn already landed (the page died between the last
+    // frame and the storage write). Printing the replay would show it twice.
+    if (tailIsAnswer && (tailIsThisTurn || (!pendingTurnId && !tail.agentTurnId))) {
+      forgetPendingTurn(sessionId)
+      return
+    }
+    // The bubble was written by a page that was being torn down: it holds a
+    // half answer plus an error sentence. Replace it instead of stacking a
+    // second reply under it -- but only once the server proves it has the turn,
+    // so opening an old conversation never deletes what it shows.
+    let dropTail = tailIsThisTurn || tailIsFailure
     const model = { id: selectedModelId, name: selectedModelName }
     const requestController = new AbortController()
     controllerRef.current = requestController
@@ -875,10 +914,15 @@ const ChatAI: React.FC = () => {
     // The bubble appears with the first frame: a session with nothing to replay
     // must not leave a spinner behind, and a 404 must stay silent.
     const openBubble = (event: AgentEvent): Message => {
+      if (dropTail) {
+        dropTail = false
+        dispatch({ type: 'removeLastMessage' } as any)
+        removeLastAssistantMessage()
+      }
       const message: Message = {
         content: '', role: 'assistant', isBot: true, timestamp: new Date().toISOString(),
         isLoading: true, agentStatus: 'running', agentSteps: [], memoryMessages: 0,
-        agentTurnId: event.type === 'start' ? event.turnId : undefined, artifacts: [],
+        agentTurnId: event.type === 'start' ? event.turnId : pendingTurnId, artifacts: [],
       }
       draft.message = message
       setIsLoading(true)
@@ -886,9 +930,12 @@ const ChatAI: React.FC = () => {
       return message
     }
     try {
-      await resumeAgentStream(sessionId, 0, (event) => {
+      const replayed = await resumeAgentStream(sessionId, 0, (event) => {
         applyAgentEvent(sessionId, event, draft.message ?? openBubble(event), render)
       }, requestController.signal)
+      // Nothing in this process: the run finished long ago or the server was
+      // restarted. The record would only make the next page ask again.
+      if (!replayed || !draft.message) forgetPendingTurn(sessionId)
     } catch (error) {
       // Reloading while the replay is running is the same lesson as above: the
       // document left, the run did not, and the page after this one asks again.
@@ -902,14 +949,19 @@ const ChatAI: React.FC = () => {
       cancelStreamRender()
       streamPendingMessageRef.current = null
       // A half-replayed answer must not become the stored transcript: the run may
-      // still be emitting, and the next page has to see the user message alone so
-      // it knows to rejoin.
+      // still be emitting, and the next page has to know to rejoin it.
       if (!leavingRef.current && draft.message) {
         const finished: Message = { ...draft.message, isLoading: false }
         finished.approvals = finished.approvals?.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item)
         setApprovals(items => items.map(item => item.status === 'pending' ? { ...item, status: 'closed' } : item));
         dispatch({ type: 'addMessages', messages: finished })
-        storageMessages(finished, model)
+        // Only a turn that reached `done` is an answer. A replay that stopped
+        // early stays on screen but out of storage: the next page must ask
+        // again rather than trust a truncated reply.
+        if (finished.agentStatus === 'completed') {
+          storageMessages(finished, model)
+          forgetPendingTurn(sessionId)
+        }
         setIsLoading(false)
         dispatch({ type: 'getCovList' })
       }
@@ -917,16 +969,19 @@ const ChatAI: React.FC = () => {
     }
   }
 
-  // Only a transcript that ends on the reader's own message can be missing a
-  // reply. A stored answer means the turn already landed, so there is nothing to
-  // rejoin and the replay would print it twice.
+  // Ask once per session per page: either a turn was recorded as in flight, or
+  // the transcript ends in a state that cannot be a finished answer. A failed
+  // bubble counts, because a teardown race writes one over a half answer.
   const resumeCheckedRef = useRef('');
   useEffect(() => {
-    if (!activeSessionId || isLoading || resumeCheckedRef.current === activeSessionId) return
+    if (!activeSessionId || isLoading || !messages.length || startedTurnRef.current
+      || resumeCheckedRef.current === activeSessionId) return
     const last = messages[messages.length - 1]
-    if (!last || last.role !== 'user' || last.isLoading) return
+    const unfinished = last.role === 'user' || Boolean(last.isError) || last.agentStatus === 'failed'
+    const pending = readPendingTurn(activeSessionId)
+    if (!pending && !unfinished) return
     resumeCheckedRef.current = activeSessionId
-    void resumeMissedRun(activeSessionId)
+    void resumeMissedRun(activeSessionId, pending?.turnId)
   }, [activeSessionId, messages, isLoading])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
