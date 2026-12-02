@@ -49,12 +49,17 @@ conversation — not only in agent mode. Gating it on the mode made the feature
 invisible: a plain conversation is the default, so typing `/` did nothing and the
 only way to discover skills was to find a toggle first. A skill needs a sandbox,
 so the pick switches agent mode on, exactly as attaching a file already does; the
-run then carries `skills` *and* `sandbox: true`. What does gate the fetch is
-identity and capability, because a menu that cannot be served is worse than no
-menu: `/api/skills` refuses visitors, image models have no tools, and the
-placeholder only advertises `/` when the list is actually loaded — the hint is a
-promise, and a guest typing a slash after being told to would read the refusal as
-a broken product.
+run then carries `skills` *and* `sandbox: true`.
+
+What the fetch is still gated on is capability: image models and tool-less models
+offer nothing, so they get no menu and no hint. A visitor gets one row instead —
+"sign in to use skills", which opens the sign-in dialog on press or Enter — rather
+than an empty list, because `/api/skills` refuses visitors and a bare "no matching
+skill" would misreport the reason. The distinction that matters is "there are no
+skills" versus "you are not signed in", and the menu has to say which one it is.
+The placeholder follows the same rule: it advertises `/` only where the slash
+leads somewhere, so a tool-capable reader is never told to type a key that answers
+with a refusal.
 
 The four built-ins describe work the offline sandbox can actually do, because a
 skill whose examples fail is worse than no skill: creating and installing skills,

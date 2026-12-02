@@ -216,6 +216,10 @@ const ChatAI: React.FC = () => {
   const skillOptions = useSkillCatalog(
     Boolean(user) && !isImageModel && selectedModel?.supportsTools !== false,
     skillCatalogVersion);
+  // Signed out, the `/` menu is a single row that opens the sign-in dialog: the
+  // catalogue endpoint refuses visitors, and a slash that does nothing reads as
+  // a missing feature rather than as a door.
+  const skillMenuLocked = !user && !isImageModel && selectedModel?.supportsTools !== false;
   // The bubble is signed by whatever actually answered: a stored agent, or the
   // model running the built-in one.
   const botName = availableAgents.find(agent => agent.id === selectedAgentId)?.name || selectedModelName;
@@ -288,6 +292,7 @@ const ChatAI: React.FC = () => {
     ...current, skills: current.skills.filter(item => item !== id) }));
   const skillProps = {
     skillOptions,
+    skillMenuLocked,
     selectedSkills: capabilities.skills,
     onSelectSkill: attachSkill,
     onRemoveSkill: detachSkill,

@@ -97,9 +97,9 @@ joins the run's `skills`, so the instructions are injected and the files synced 
 selection the hidden panel would make. The list is fetched for a signed-in account with a
 tool-capable model in any conversation — not only in agent mode — because the default mode is
 plain chat and a menu that only appears after finding a toggle is invisible. Picking a skill
-switches agent mode on, since a skill without a sandbox cannot run; the composer's placeholder
-advertises `/` only once the list has actually loaded, so a visitor is never told to type a slash
-that answers with nothing. Attaching a skill to a conversation that started without a sandbox
+switches agent mode on, since a skill without a sandbox cannot run. A visitor typing `/` gets a
+single "sign in to use skills" row that opens the sign-in dialog — not an empty list, which would
+read as "there are no skills" — and the placeholder advertises `/` only where it leads somewhere. Attaching a skill to a conversation that started without a sandbox
 opens the same new-session dialog the panel does; removing one never does.
 
 ## Approval Policy

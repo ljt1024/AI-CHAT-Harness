@@ -561,6 +561,8 @@
   "input.skillMenu": "Skills",
   "input.skillMenuEmpty": "No matching skill",
   "input.skillMenuKeys": "↑↓ pick · Enter confirm · Esc close",
+  "input.skillMenuSignIn": "Sign in to use skills",
+  "input.skillMenuSignInHint": "Skills run in the sandbox, which a visitor cannot load. Click or press Enter to sign in.",
   "input.skillBuiltin": "Built-in",
   "input.skillRemove": "Remove skill “{name}”"
 }

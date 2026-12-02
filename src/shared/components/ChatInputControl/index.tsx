@@ -54,6 +54,8 @@ interface ChatInputControlProps {
   onCreateImage?: () => void;
   /** Skills a signed-in account may attach to this run; empty hides the `/` menu. */
   skillOptions?: SkillOption[];
+  /** Signed out: `/` offers a sign-in door instead of listing nothing. */
+  skillMenuLocked?: boolean;
   /** Skills already attached to the next run, shown as chips above the textarea. */
   selectedSkills?: string[];
   onSelectSkill?: (id: string) => void;
@@ -83,7 +85,7 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
   onRemoveUploadedFile,
   onToggleThinking,
   variant = 'bottom', isAgentMode = false, onToggleAgentMode, onCreateImage,
-  skillOptions = [], selectedSkills = [], onSelectSkill, onRemoveSkill
+  skillOptions = [], skillMenuLocked = false, selectedSkills = [], onSelectSkill, onRemoveSkill
 }) => {
   const hasInput = inputText.trim().length > 0
   const formRef = useRef<HTMLFormElement>(null)
@@ -103,8 +105,13 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
   const [dismissedFor, setDismissedFor] = useState('')
   const tokenKey = slashQuery === null ? '' : `${slashStart}:${slashQuery}`
   const [active, setActive] = useState(0)
-  const canPick = Boolean(skillOptions.length && onSelectSkill && !isLoading)
-  const matches = slashQuery === null ? [] : skillOptions.filter(skill => {
+  // A signed-out reader gets one row that explains the door and opens it. The
+  // alternative -- no menu at all -- makes the slash look broken, and a list of
+  // skills that cannot be picked would misreport why.
+  const locked = skillMenuLocked && !skillOptions.length
+  const canPick = !isLoading && (skillOptions.length
+    ? Boolean(onSelectSkill) : locked && Boolean(onRequestSignIn))
+  const matches = slashQuery === null || locked ? [] : skillOptions.filter(skill => {
     const query = slashQuery.toLowerCase()
     return !query || skill.name.toLowerCase().includes(query)
       || (skill.summary || '').toLowerCase().includes(query)
@@ -172,6 +179,18 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
   const onTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const nativeEvent = e.nativeEvent as KeyboardEvent
     if (menuOpen) {
+      if (locked) {
+        if (e.key === 'Escape') { e.preventDefault(); setDismissedFor(tokenKey); return }
+        // Nothing to move between, and Enter must open the door rather than send
+        // a message containing the half-typed slash.
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return }
+        if ((e.key === 'Enter' || e.key === 'Tab') && !nativeEvent.isComposing) {
+          e.preventDefault()
+          onRequestSignIn?.()
+          setDismissedFor(tokenKey)
+          return
+        }
+      }
       if (e.key === 'ArrowDown' && matches.length) {
         e.preventDefault()
         setActive(index => (index + 1) % matches.length)
@@ -237,11 +256,10 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
               value={inputText}
               onChange={(e) => onInputChange(e.target.value)}
               onKeyDown={onTextareaKeyDown}
-              // The "/" hint is a promise, so it is only made when a signed-in
-              // account actually has something to offer: a guest would type the
-              // slash and get nothing, which reads as a broken menu rather than
-              // as a missing feature.
-              placeholder={skillOptions.length ? t('input.placeholderSkills') : t('input.placeholder')}
+              // The "/" hint is a promise, so it is only made where the slash
+              // leads somewhere: a real catalogue, or the sign-in row a visitor
+              // gets. Image models and tool-less models keep the plain text.
+              placeholder={skillOptions.length || locked ? t('input.placeholderSkills') : t('input.placeholder')}
               disabled={isLoading}
               rows={2}
               spellCheck={false}
@@ -254,26 +272,41 @@ const ChatInputControl: React.FC<ChatInputControlProps> = ({
                 row, which pushed the fifth skill's summary below the fold. */}
             <div className="skill-menu-head">
               <span>{t('input.skillMenu')}</span>
-              <span className="skill-menu-keys">{t('input.skillMenuKeys')}</span>
+              {!locked && <span className="skill-menu-keys">{t('input.skillMenuKeys')}</span>}
             </div>
-            {matches.length === 0 && <div className="skill-menu-empty">{t('input.skillMenuEmpty')}</div>}
-            {matches.map((skill, index) => (
-              <button
-                key={skill.id}
-                type="button"
-                role="option"
-                aria-selected={index === active}
-                className={`skill-menu-item ${index === active ? 'is-active' : ''}`.trim()}
-                // mousedown would blur the textarea and close the menu before the
-                // click lands, so the pick happens on press, not on click.
-                onMouseDown={(event) => { event.preventDefault(); pickSkill(skill) }}
-              >
-                <span className="skill-menu-name">{skill.name}
-                  {skill.builtin && <span className="skill-menu-badge">{t('input.skillBuiltin')}</span>}
-                </span>
-                <span className="skill-menu-summary">{skill.summary}</span>
+            {locked ? (
+              <button type="button" role="option" aria-selected="true"
+                className="skill-menu-item is-active"
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  onRequestSignIn?.()
+                  setDismissedFor(tokenKey)
+                }}>
+                <span className="skill-menu-name">{t('input.skillMenuSignIn')}</span>
+                <span className="skill-menu-summary">{t('input.skillMenuSignInHint')}</span>
               </button>
-            ))}
+            ) : (
+              <>
+                {matches.length === 0 && <div className="skill-menu-empty">{t('input.skillMenuEmpty')}</div>}
+                {matches.map((skill, index) => (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="option"
+                    aria-selected={index === active}
+                    className={`skill-menu-item ${index === active ? 'is-active' : ''}`.trim()}
+                    // mousedown would blur the textarea and close the menu before the
+                    // click lands, so the pick happens on press, not on click.
+                    onMouseDown={(event) => { event.preventDefault(); pickSkill(skill) }}
+                  >
+                    <span className="skill-menu-name">{skill.name}
+                      {skill.builtin && <span className="skill-menu-badge">{t('input.skillBuiltin')}</span>}
+                    </span>
+                    <span className="skill-menu-summary">{skill.summary}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
         {selectedSkills.length > 0 && (
