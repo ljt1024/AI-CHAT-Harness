@@ -74,14 +74,31 @@ reload in a non-agent conversation stored `TypeError: network error` as the
 answer; it now returns early too, and the message it would have written is gone
 because the run keeps producing on the server.
 
+**A finished turn is replayed from the transcript, and a lost one says so.**
+**Amended 2026-12-04.** The bus lives in the process, so a deployment restarted
+between the run ending and the page coming back used to turn a completed answer
+into a question with nothing under it — even though `sessions.history` holds
+that answer. `/events` now takes the turn by name (`turn=<turnId>`) and, when
+this process has no run, rebuilds the same `start` / `content` / `done` stream
+from the committed transcript. It replays only when the stored row agrees the
+turn is the one asked for and that it completed; a name that does not match, a
+row still `running`/`error`, or no name at all gets the same 404 as before,
+because replaying whichever reply happens to be stored would put the previous
+answer under the new question. The client sends the name from its pending-turn
+record and, on a 404, stops asking and writes one bubble that says the turn
+could not be rejoined and carries the retry button. "Nothing to replay" and
+"the rejoin failed" no longer look identical, which was the last version's
+worst property: silence read as a broken product.
+
 ## Consequences
 
 - Reloading mid-answer keeps the run, and coming back shows the text produced
   while the reader was away: the backlog is replayed from event 0 and followed
-  live. Closing the tab and returning after the run finished works too, while the
-  bus is still in `finished_runs` (16 runs, no TTL — a long-dormant answer is the
-  same staleness any in-process state has, and `sessions.history` still holds it
-  for a future read API).
+  live. Closing the tab and returning after the run finished works too: while
+  the bus is still in `finished_runs` it is replayed from memory (16 entries, no
+  TTL), and after that — or after a restart — from the transcript on the session
+  row. What is genuinely gone is a run that died with the process before it
+  completed; that one is reported, not silently swallowed.
 - Replay costs one frame per event, and deltas are per chunk: a 2,000-character
   answer is ~1,200 frames. Measured locally at well under a second; the
   alternative — checkpointing a rendered transcript — would need a second
@@ -97,8 +114,10 @@ because the run keeps producing on the server.
   renderers stay one-per-path instead of one-per-door. The bus entry occupies the
   same `finished_runs` ring, so a busy plain-chat account can push an agent run's
   replay out sooner; 16 entries is the budget either way.
-- One process still owns the bus: after a restart the endpoint honestly answers
-  404, and the page shows the stored transcript instead of a resumable stream.
+- One process still owns the live bus. After a restart a *completed* turn is
+  served from its committed transcript (see the amendment above); a turn that
+  was still running when the process died is gone, answers 404, and the page
+  says so with a retry instead of leaving the question hanging.
 - The stop button now has to be the only cancellation path, so the UI must not
   treat "abort the fetch" as "stop the run" — `onStopSSE` already posts `/stop`
   first, and that ordering is now load-bearing rather than defensive.

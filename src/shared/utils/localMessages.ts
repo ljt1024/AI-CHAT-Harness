@@ -41,6 +41,10 @@ export interface Message {
     reasoningInterrupted?: boolean;
     isBot?: boolean;
     isError?: boolean;
+    // The rejoin asked the server for this turn and the server had neither a
+    // live run nor a committed answer. The bubble says so; it must not make
+    // every later page ask again for something that is gone.
+    resumeFailed?: boolean;
     isLoading?: boolean;
     usage?: {
         prompt_tokens: number;

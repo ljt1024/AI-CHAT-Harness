@@ -10,7 +10,7 @@ import ArrowDownIcon from '@/shared/assets/arrowDown.svg?react';
 import { useChat, useChatDispatch } from '@/app/providers/ChatContext';
 import { useAuth } from '@/app/providers/AuthContext';
 import { useLanguage } from '@/app/providers/LanguageContext';
-import { newChat, storageMessages, ensureAgentTurnId, removeLastAssistantMessage, rememberPendingTurn, readPendingTurn, forgetPendingTurn, Message, getSelectId, getMessageByCovId } from '@/shared/utils/localMessages'
+import { newChat, storageMessages, ensureAgentTurnId, removeLastAssistantMessage, rememberPendingTurn, readPendingTurn, forgetPendingTurn, Message, PendingTurn, getSelectId, getMessageByCovId } from '@/shared/utils/localMessages'
 import { MODEL_STORAGE_KEY, AGENT_STORAGE_KEY, SHOW_SANDBOX_AND_SKILLS_UI } from './constants';
 import { SSEData } from './types';
 import { useChatModels } from './hooks/useChatModels';
@@ -882,9 +882,10 @@ const ChatAI: React.FC = () => {
   // reply. The pending-turn record covers all three; the transcript tail only
   // decides whether the replayed bubble replaces one or sits beside it.
   const resumedSessionsRef = useRef('');
-  const resumeMissedRun = async (sessionId: string, pendingTurnId?: string) => {
+  const resumeMissedRun = async (sessionId: string, pending?: PendingTurn | null) => {
     if (resumedSessionsRef.current === sessionId) return
     resumedSessionsRef.current = sessionId
+    const pendingTurnId = pending?.turnId
     const tail = messages[messages.length - 1]
     const tailIsAnswer = tail?.role === 'assistant' && !tail.isError && tail.agentStatus !== 'failed' && !tail.isLoading
     const tailIsThisTurn = Boolean(pendingTurnId) && tail?.role === 'assistant' && tail.agentTurnId === pendingTurnId
@@ -932,10 +933,29 @@ const ChatAI: React.FC = () => {
     try {
       const replayed = await resumeAgentStream(sessionId, 0, (event) => {
         applyAgentEvent(sessionId, event, draft.message ?? openBubble(event), render)
-      }, requestController.signal)
-      // Nothing in this process: the run finished long ago or the server was
-      // restarted. The record would only make the next page ask again.
-      if (!replayed || !draft.message) forgetPendingTurn(sessionId)
+      }, requestController.signal, pendingTurnId)
+      if (!replayed) {
+        // Nothing in this process and nothing committed: the answer is gone, not
+        // late. Saying so is the honest ending -- the alternative was a question
+        // that hangs with no explanation and no way out, which reads as the app
+        // being broken. The bubble carries the retry button.
+        forgetPendingTurn(sessionId)
+        if (pending && !leavingRef.current) {
+          const lost: Message = {
+            content: t('chat.resumeLost'), role: 'assistant', isBot: true,
+            timestamp: new Date().toISOString(), isError: true, resumeFailed: true,
+            agentStatus: 'failed', agentSteps: [], memoryMessages: 0,
+            agentTurnId: pendingTurnId, artifacts: [],
+          }
+          dispatch({ type: 'addMessages', messages: [lost] })
+          storageMessages(lost, model)
+          dispatch({ type: 'getCovList' })
+        }
+      } else if (!draft.message) {
+        // A replay that produced no frame has nothing to show; do not leave the
+        // record behind for the next page to ask about forever.
+        forgetPendingTurn(sessionId)
+      }
     } catch (error) {
       // Reloading while the replay is running is the same lesson as above: the
       // document left, the run did not, and the page after this one asks again.
@@ -977,11 +997,14 @@ const ChatAI: React.FC = () => {
     if (!activeSessionId || isLoading || !messages.length || startedTurnRef.current
       || resumeCheckedRef.current === activeSessionId) return
     const last = messages[messages.length - 1]
-    const unfinished = last.role === 'user' || Boolean(last.isError) || last.agentStatus === 'failed'
+    // A bubble that already says "this turn could not be rejoined" is an answer
+    // about the past, not a reason to ask again on every load.
+    const unfinished = (last.role === 'user' || Boolean(last.isError) || last.agentStatus === 'failed')
+      && !last.resumeFailed
     const pending = readPendingTurn(activeSessionId)
     if (!pending && !unfinished) return
     resumeCheckedRef.current = activeSessionId
-    void resumeMissedRun(activeSessionId, pending?.turnId)
+    void resumeMissedRun(activeSessionId, pending)
   }, [activeSessionId, messages, isLoading])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {

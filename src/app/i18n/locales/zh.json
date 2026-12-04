@@ -230,6 +230,7 @@
   "cap.url": "Streamable HTTP 地址",
   "chat.defaultDescription": "默认推理模型",
   "chat.loading": "思考中...",
+  "chat.resumeLost": "这一轮没能续上：服务重启过，或者这轮已经超出保留时间。点「重试」重新生成。",
   "chat.serverBusy": "⚠️ 服务器繁忙, 请稍后再试！",
   "chat.subtitle": "你的 AI 办公助手",
   "delete.allContent": "确定删除全部对话记录吗？此操作不可逆，请谨慎操作",

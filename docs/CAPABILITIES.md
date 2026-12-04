@@ -319,13 +319,17 @@ card a user cannot finish is worse than no card (ADR-0030).
   pin (must exist and answer); omitting it means every registered server is used. Ending this
   request early -- a reload, a closed tab, a dropped connection -- does not cancel the run;
   `POST /api/sessions/{id}/stop` is the cancellation door.
-- `GET /api/sessions/{id}/events?after=N&legacy=1`: replay a run from event `N` and then follow
-  it live. This is how a reloaded page rejoins a turn it lost sight of; `legacy=1` selects the
-  envelope the chat page renders (native event names otherwise). 404 means this process has no
-  run for the session -- after a restart, or once the finished run has been evicted -- and there
-  is nothing to replay. The plain-chat door registers its stream on the same bus under the
-  browser's `sessionId`, so it rejoins the same way even though it keeps no session row and no
-  turn.
+- `GET /api/sessions/{id}/events?after=N&legacy=1&turn=<turnId>`: replay a run from event `N` and
+  then follow it live. This is how a reloaded page rejoins a turn it lost sight of; `legacy=1`
+  selects the envelope the chat page renders (native event names otherwise). When this process has
+  no run -- after a restart, or once the finished run has been evicted -- `turn` names the turn the
+  page is missing, and a completed turn is rebuilt from the transcript committed to the session row
+  (same `start`/`content`/`done` shape, numbered from 1 so `after` still means a cursor). 404 means
+  there is nothing to serve: the name does not match, the turn never completed, or no name was
+  given -- deliberately, because replaying whichever reply happens to be stored would answer the new
+  question with an old answer. The plain-chat door registers its stream on the same bus under the
+  browser's `sessionId`, so it rejoins the same way while the bus lives, but it keeps no session row
+  and no turn: after a restart there is nothing to rebuild, and the page says so.
 - `POST /api/agents`: saved definitions also accept `skills` and `mcp_servers`.
 
 The deployment now requires sign-in for every `/api` request (see the auth section of the

@@ -44,6 +44,44 @@ def legacy_event(event, task):
     return event
 
 
+def committed_events(session, turn):
+    """The frames a finished turn would have produced, or None.
+
+    The event log lives in the process that ran the turn. A reload after a
+    restart -- or after the log aged out of the bounded table -- used to find
+    nothing and leave the question unanswered on screen, even though the answer
+    itself was never lost: a completed run commits its transcript to the session
+    row. This rebuilds the same `start` / `content` / `done` stream the page
+    renders live, tagged with the turn the caller named so an older answer can
+    never be mistaken for the missing one.
+    """
+    if not session or not turn or session.get("status") != "completed":
+        return None
+    if (session.get("lastTurnId") or session.get("turnId")) != turn:
+        return None
+    history = session.get("history") or []
+    last = history[-1] if history else None
+    if not last or last.get("role") != "assistant" or not last.get("content"):
+        return None
+    answer = last["content"]
+    return [
+        {"type": "turn_started", "turnId": turn, "memoryMessages": len(history)},
+        {"type": "content", "text": answer},
+        {"type": "done", "result": {
+            "trace_id": turn, "session_id": session.get("id") or session.get("sessionId"),
+            "output": answer, "cost": {"usd": 0.0, "tokens_in": 0, "tokens_out": 0},
+            "stop_reason": "completed", "artifacts": []}},
+    ]
+
+
+def replay_frames(events, legacy=False, after=0):
+    """Number a rebuilt log like a live one, so `after` keeps meaning a cursor."""
+    for index, event in enumerate(events[after:], start=after + 1):
+        if legacy:
+            event = legacy_event(event, "")
+        yield f"id: {index}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
 async def event_frames(bus, task="", legacy=False, after=0):
     cursor = after
     while True:

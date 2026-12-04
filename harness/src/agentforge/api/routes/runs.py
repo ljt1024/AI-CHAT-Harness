@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from agentforge.api.deps import AppDeps
-from agentforge.api.events import event_frames, legacy_result
+from agentforge.api.events import committed_events, event_frames, legacy_result, replay_frames
 from agentforge.api.schemas import ApprovalRequest, LegacyRequest, SessionRequest
 from agentforge.models import AgentDefinition, ModelRef, SandboxPolicy, new_id
 from agentforge import session_files
@@ -108,13 +108,18 @@ def build_router(d: AppDeps) -> APIRouter:
                 "trace_id": bus.events[0].get("trace_id") if bus.events else None}
 
     @router.get("/api/sessions/{session_id}/events")
-    async def session_events(session_id: str, after: int = Query(0, ge=0), legacy: bool = False):
+    async def session_events(session_id: str, after: int = Query(0, ge=0), legacy: bool = False,
+                             turn: str = ""):
         """Replay a session's run, live or already finished.
 
         This is how a reloaded page rejoins: the textarea's HTTP request died with
         the tab, but the run did not, so the browser asks for every event from
         `after` on and rebuilds the bubble it lost. `after` is the `id:` of the
         last frame it saw, which is why the numbering has to stay contiguous.
+
+        `turn` names the turn the page is missing. It is optional for the live
+        path -- the bus can only hold one run per session -- but it is what makes
+        the fallback below safe.
         """
         uid = owner_id()
         recorded = session_owners.get(session_id)
@@ -122,10 +127,17 @@ def build_router(d: AppDeps) -> APIRouter:
             raise HTTPException(404, "Session events are unavailable in this process.")
         found = lookup_run(session_id)
         if found is None:
-            # A restart forgets the in-memory bus; the stored row still decides
-            # who may ask for the replay.
-            await owned_session(session_id)
-            raise HTTPException(404, "Session events are unavailable in this process.")
+            # This process never ran the turn, or its log has aged out. The answer
+            # is still on the session row when the turn completed, so serve that
+            # instead of a 404 -- but only for the turn the caller named, because
+            # replaying whichever reply happens to be stored would answer the new
+            # question with an old answer.
+            session = await store.get("sessions", session_id, owner=uid)
+            events = committed_events(session, turn)
+            if events is None:
+                raise HTTPException(404, "Session events are unavailable in this process.")
+            return StreamingResponse(replay_frames(events, legacy=legacy, after=after),
+                                     media_type="text/event-stream")
         bus, terminal = found
         if after >= len(bus.events) and terminal:
             return StreamingResponse(iter([]), media_type="text/event-stream")

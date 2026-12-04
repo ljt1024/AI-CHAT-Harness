@@ -285,6 +285,53 @@ async def test_a_rejoining_page_replays_the_run_it_missed(tmp_path):
             assert '"type": "delta"' not in native
 
 
+async def test_a_completed_turn_outlives_the_process_that_ran_it(tmp_path):
+    """A restart drops the event log, not the answer.
+
+    The bus is in memory on purpose, so every deployment used to turn a reload
+    into an unanswered question even when the run had already finished. The
+    completed transcript is committed to the session row, and that is enough to
+    rebuild the turn -- provided the caller names the turn, otherwise the page
+    would get the previous answer and print it under the new question.
+    """
+    gateway = ModelGateway()
+    gateway.register("deepseek", Answer())
+    store = make_store()
+    app = create_app(Settings(_env_file=None, admin_password=TEST_PASSWORD, agentforge_workspace=tmp_path, sandbox_warm_size=0),
+                     store, gateway)
+    async with app.router.lifespan_context(app):
+        async with AuthedClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post("/api/agents", json={"name": "Chat", "tools": []})
+            started = await client.post("/api/sessions", json={
+                "agent_id": created.json()["data"]["id"], "task": "Say hi"})
+            session_id = started.json()["session_id"]
+            assert await wait_until(lambda: session_id not in app.state.runs)
+            row = await store.db.sessions.find_one({"id": session_id})
+            turn_id = row["turnId"]
+            assert row["status"] == "completed"
+
+            # What a restart leaves behind: the session row, no event log.
+            app.state.finished_runs.clear()
+            replayed = await client.get(
+                f"/api/sessions/{session_id}/events?after=0&legacy=1&turn={turn_id}")
+            assert replayed.status_code == 200
+            assert '"type": "delta"' in replayed.text
+            assert "hello" in replayed.text
+            assert f'"turnId": "{turn_id}"' in replayed.text
+            # The cursor still means a cursor: the answer frame is id 2.
+            tail = await client.get(
+                f"/api/sessions/{session_id}/events?after=1&legacy=1&turn={turn_id}")
+            assert tail.text.splitlines()[0] == "id: 2"
+
+            # Naming another turn must not be answered with this one's text.
+            wrong = await client.get(
+                f"/api/sessions/{session_id}/events?after=0&legacy=1&turn=not-this-turn")
+            assert wrong.status_code == 404
+            # And without a name there is no safe answer to give.
+            unnamed = await client.get(f"/api/sessions/{session_id}/events?after=0&legacy=1")
+            assert unnamed.status_code == 404
+
+
 class SlowAnswer:
     """Answers in two parts, so a reader can leave between them."""
 

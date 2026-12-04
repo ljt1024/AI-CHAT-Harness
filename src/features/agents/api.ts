@@ -132,9 +132,13 @@ export async function fetchSessionContext(sessionId: string,
  * simply nothing to join.
  */
 export async function resumeAgentStream(sessionId: string, after: number,
-  onEvent: (event: AgentEvent) => void, signal?: AbortSignal): Promise<boolean> {
+  onEvent: (event: AgentEvent) => void, signal?: AbortSignal, turnId?: string): Promise<boolean> {
+  // The turn is named so the server can answer from the committed transcript
+  // when this process no longer has the event log. Without it the server
+  // refuses rather than guess which reply the page is missing.
+  const turn = turnId ? `&turn=${encodeURIComponent(turnId)}` : '';
   const response = await fetch(
-    apiUrl(`/sessions/${encodeURIComponent(sessionId)}/events?after=${after}&legacy=1`),
+    apiUrl(`/sessions/${encodeURIComponent(sessionId)}/events?after=${after}&legacy=1${turn}`),
     { signal, credentials: 'same-origin', headers: { ...languageHeaders(), Accept: 'text/event-stream' } },
   ).then(watchAuth);
   if (response.status === 404) return false;

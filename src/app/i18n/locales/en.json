@@ -230,6 +230,7 @@
   "cap.url": "Streamable HTTP URL",
   "chat.defaultDescription": "Default reasoning model",
   "chat.loading": "Thinking...",
+  "chat.resumeLost": "This turn could not be rejoined: the server restarted, or the turn is past its replay window. Press retry to answer it again.",
   "chat.serverBusy": "⚠️ Server is busy, please try again later!",
   "chat.subtitle": "Your AI assistant for everyday work",
   "delete.allContent": "Delete all conversations? This action cannot be undone.",
