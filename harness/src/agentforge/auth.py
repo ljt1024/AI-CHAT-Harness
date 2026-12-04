@@ -463,6 +463,31 @@ class AuthService:
             return None
         return await self.store.db.users.find_one({"id": row["user_id"]}, {"_id": 0})
 
+    async def touch_session(self, token: str) -> bool:
+        """Slide the window while the account is in use; True when it moved.
+
+        A session that only dies on the clock signs an active reader out
+        mid-conversation, and a conversation they still see is one the server no
+        longer recognises. Halfway through the window every request pushes the
+        expiry back to a full window, which the caller mirrors into the cookie:
+        absence still ends the session, use does not.
+        """
+        if not token:
+            return False
+        row = await self.store.db.auth_sessions.find_one({"token_hash": _hash_token(token)})
+        if row is None:
+            return False
+        now = _now()
+        expires = row.get("expires_at", "")
+        if not expires or expires <= _iso(now):
+            return False
+        if expires > _iso(now + timedelta(hours=self.session_hours / 2)):
+            return False
+        await self.store.db.auth_sessions.update_one(
+            {"_id": row["_id"]},
+            {"$set": {"expires_at": _iso(now + timedelta(hours=self.session_hours))}})
+        return True
+
     async def end_session(self, token: str):
         if token:
             await self.store.db.auth_sessions.delete_one({"token_hash": _hash_token(token)})

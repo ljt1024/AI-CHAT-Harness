@@ -171,3 +171,28 @@ def test_guest_ids_are_shape_checked():
                 "guest_" + "x" * 80):
         assert not valid_guest_id(bad)
     assert not is_guest("")
+
+
+async def test_a_conversation_that_is_not_yours_costs_the_visitor_nothing(tmp_path):
+    """The trial turn is for a turn that runs.
+
+    A transcript outlives the session that created it: the page still shows the
+    conversation, so a visitor whose account expired will type into it. The
+    ownership check answers 404 -- and it used to do so after the turn had been
+    charged, so the visitor paid for a request that never reached the model.
+    """
+    app, store, _ = build(tmp_path)
+    session_id = "11111111-2222-3333-4444-555555555555"
+    async with app.router.lifespan_context(app):
+        async with visitor(app) as client:
+            assert (await client.get("/api/agents")).status_code == 200  # gets an identity
+            await store.db.sessions.insert_one({
+                "id": session_id, "owner_id": "another-account",
+                "status": "completed", "created_at": "2026-12-01T00:00:00+00:00"})
+
+            reply = await client.post("/api/agents/run",
+                                      json={"input": "hello", "sessionId": session_id})
+            assert reply.status_code == 404
+            assert reply.json()["detail"] == "Session not found."
+            assert await store.db.guest_usage.count_documents({}) == 0, \
+                "a request that was refused before it ran owes nothing"

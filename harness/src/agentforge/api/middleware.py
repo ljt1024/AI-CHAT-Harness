@@ -47,6 +47,19 @@ def build_authenticate(deps: AppDeps):
                            exc_info=True)
             user = None
 
+        # A session that is more than halfway through its life is pushed back to
+        # a full window, and the cookie is re-issued below with the same expiry:
+        # the row and the browser must age together, or one of them outlives the
+        # other and the reader is either signed out early or holds a dead cookie.
+        renewed = False
+        if user is not None and token:
+            try:
+                renewed = await deps.auth.touch_session(token)
+            except Exception:
+                # A renewal is an optimisation; failing it must not fail the request.
+                logger.warning("Could not extend the session; keeping the old expiry.",
+                               exc_info=True)
+
         # A visitor without a session is not turned away at the door: it is given
         # an identity of its own so the ownership filters work unchanged, and only
         # the routes in GUEST_ROUTES are reachable through it.
@@ -95,6 +108,11 @@ def build_authenticate(deps: AppDeps):
             # stale anonymous transcript is not defended forever; the daily
             # counter resets on its own, but the transcript does not.
             response.set_cookie(GUEST_COOKIE, issued, max_age=7 * 24 * 3600,
+                                httponly=True, samesite="lax",
+                                secure=deps.settings.cookie_secure, path="/")
+        if renewed:
+            response.set_cookie(SESSION_COOKIE, token,
+                                max_age=int(deps.settings.session_hours * 3600),
                                 httponly=True, samesite="lax",
                                 secure=deps.settings.cookie_secure, path="/")
         return response

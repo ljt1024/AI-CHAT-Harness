@@ -1,7 +1,7 @@
 import { t, languageHeaders } from '@/app/i18n';
 import type { AgentDefinition, AgentEvent, AgentResult, ToolInfo } from './types';
 import { getFileDownloadUrl } from '@/shared/utils/fileDownloads';
-import { apiUrl, consumeSSE, isGuestLimit, notifyGuestLimit, postJSON, requestJSON, watchAuth } from '@/infrastructure/api';
+import { apiUrl, ApiError, consumeSSE, isGuestLimit, notifyGuestLimit, postJSON, requestJSON, watchAuth } from '@/infrastructure/api';
 
 async function readError(response: Response): Promise<Error> {
   const payload = await response.json().catch(() => ({}));
@@ -9,10 +9,11 @@ async function readError(response: Response): Promise<Error> {
   // dialog it opens explains what to do, and the message stays where it is.
   if (isGuestLimit(payload.detail)) {
     notifyGuestLimit();
-    return new Error(t('auth.turnLimitBody'));
+    return new ApiError(t('auth.turnLimitBody'), response.status);
   }
-  return new Error(payload.msg || payload.error?.message ||
-    (typeof payload.detail === 'string' ? payload.detail : t('error.status', { status: response.status })));
+  return new ApiError(payload.msg || payload.error?.message ||
+    (typeof payload.detail === 'string' ? payload.detail : t('error.status', { status: response.status })),
+    response.status);
 }
 
 export async function fetchAgents(signal?: AbortSignal): Promise<AgentDefinition[]> {

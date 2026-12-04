@@ -10,6 +10,20 @@ export function apiUrl(path: string): string {
  */
 export const UNAUTHORIZED_EVENT = 'agentforge:unauthorized';
 
+/**
+ * A refusal that kept its status, because "not found" and "not allowed" are
+ * different sentences and the caller is the only one that can tell which the
+ * reader needs to hear. The message is still the server's or the caller's.
+ */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 export function notifyUnauthorized() {
   window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 }

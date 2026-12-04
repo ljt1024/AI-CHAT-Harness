@@ -371,3 +371,38 @@ async def test_a_plain_completion_outlives_the_tab_that_started_it(tmp_path):
             # Both halves arrive: the provider loop kept reading after the tab left.
             assert "first" in replayed and " second" in replayed
             assert '"type": "done"' in replayed
+
+
+async def test_using_a_session_pushes_its_expiry_back(tmp_path):
+    """A reader who comes back must not be a stranger (ADR-0039).
+
+    The conversation lives in the browser, so it is still on screen after the
+    session dies; the next turn then answers `Session not found.` The row now
+    slides while the account is used, and the cookie has to move with it -- a row
+    that outlives its cookie signs nobody in, and a cookie that outlives its row
+    looks like an outage.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    store = make_store()
+    gateway = ModelGateway()
+    gateway.register("deepseek", Answer())
+    app = create_app(Settings(_env_file=None, admin_password=TEST_PASSWORD,
+                              agentforge_workspace=tmp_path, sandbox_warm_size=0,
+                              session_hours=24), store, gateway)
+    async with app.router.lifespan_context(app):
+        async with AuthedClient(transport=httpx.ASGITransport(app=app),
+                                base_url="http://test") as client:
+            assert (await client.get("/api/agents")).status_code == 200
+            # Age the row into the second half of its life, where renewal starts.
+            near = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds")
+            await store.db.auth_sessions.update_one(
+                {"user_id": client.user_id}, {"$set": {"expires_at": near}})
+
+            response = await client.get("/api/agents")
+            assert response.status_code == 200
+            row = await store.db.auth_sessions.find_one({"user_id": client.user_id})
+            assert row["expires_at"] > near, "using a session has to extend it"
+            reissued = [value for value in response.headers.get_list("set-cookie")
+                        if value.startswith("agentforge_session=")]
+            assert reissued, "the browser's copy has to expire when the row does"

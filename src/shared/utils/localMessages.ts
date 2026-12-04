@@ -186,6 +186,43 @@ export const forgetPendingTurn = (sessionId: string): void => {
     if (sessionId) localStorage.removeItem(`chat.pendingTurn.${sessionId}`)
 }
 
+// Which account a conversation belongs to. The transcript is the browser's, but
+// the turns it holds are owned by whoever ran them: after a silent sign-out the
+// page still shows the conversation, and the next message comes back as
+// `Session not found.` Recording the owner when a turn is sent is what lets the
+// page ask for the account instead of letting the reader type into a
+// conversation the server will refuse.
+export interface ConversationOwner {
+    /** The account id, or null for "an account, but this page never learned which". */
+    id: string | null;
+    name?: string;
+}
+
+const ownerKey = (sessionId: string) => `chat.owner.${sessionId}`
+
+export const rememberConversationOwner = (sessionId: string, owner: ConversationOwner): void => {
+    if (!sessionId) return
+    localStorage.setItem(ownerKey(sessionId), JSON.stringify(owner))
+}
+
+export const readConversationOwner = (sessionId: string): ConversationOwner | null => {
+    if (!sessionId) return null
+    try {
+        const stored = JSON.parse(localStorage.getItem(ownerKey(sessionId)) || 'null')
+        if (!stored || typeof stored !== 'object') return null
+        return {
+            id: typeof stored.id === 'string' ? stored.id : null,
+            name: typeof stored.name === 'string' ? stored.name : undefined,
+        }
+    } catch {
+        return null
+    }
+}
+
+export const forgetConversationOwner = (sessionId: string): void => {
+    if (sessionId) localStorage.removeItem(ownerKey(sessionId))
+}
+
 // 删除当前会话最后一条AI消息（用于重试）
 export const removeLastAssistantMessage = (): Message | null => {
     let localMessages = getLoclMessages()
@@ -341,6 +378,10 @@ export const storageMessagesDelete = (id: string): void => {
     if (id === getSelectId()) {
         localStorage.removeItem('selectCovId')
     }
+    // The owner record is part of the conversation: keeping it would outlive the
+    // transcript it describes, and a later conversation that reuses the id would
+    // inherit an owner it never had.
+    forgetConversationOwner(id)
     localStorage.setItem('messages', JSON.stringify(newList));
 }
 

@@ -73,7 +73,13 @@ class Settings(BaseSettings):
     # door. The first account is created only from these two values.
     admin_user: str = "admin"
     admin_password: SecretStr = SecretStr("")
-    session_hours: float = Field(default=12, gt=0, le=720)
+    # A conversation lives in the browser, but the turn it continues is owned by
+    # the account that created it. Twelve hours meant every "come back tomorrow"
+    # was a stranger: the transcript was still on screen and the server answered
+    # `Session not found.` the moment they typed. A month is the usual lifetime
+    # for a chat app; `AuthService.touch_session` slides the window while the
+    # account is in use, so an active reader is not signed out mid-week.
+    session_hours: float = Field(default=720, gt=0, le=720)
     # Cookies need Secure behind HTTPS; loopback development over plain HTTP
     # cannot set it or the browser drops the cookie.
     cookie_secure: bool = False

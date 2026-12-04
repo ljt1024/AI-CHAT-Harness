@@ -20,6 +20,41 @@
   text-align: center;
 }
 
+/* Conversation whose account is not the one reading it: the transcript stays on
+   screen (deleting it would be worse), and this line says why the box will ask
+   for a sign-in instead of answering. */
+.session-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 16px 8px;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, #b6a558 45%, var(--border-color));
+  border-radius: 12px;
+  background: color-mix(in srgb, #b6a558 12%, transparent);
+  color: var(--text-color, #20252b);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.session-banner-action {
+  flex-shrink: 0;
+  padding: 3px 12px;
+  border: 1px solid color-mix(in srgb, var(--text-color) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.session-banner-action:hover {
+  background: color-mix(in srgb, var(--text-color) 8%, transparent);
+}
+
 .chat-workspace {
   margin: 0;
   flex: 1;

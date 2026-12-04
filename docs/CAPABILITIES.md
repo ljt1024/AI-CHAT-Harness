@@ -318,7 +318,10 @@ card a user cannot finish is worse than no card (ADR-0030).
 - `POST /api/agents/run`: accepts `skills`, `mcp_servers`, and `sandbox`. `mcp_servers` is a
   pin (must exist and answer); omitting it means every registered server is used. Ending this
   request early -- a reload, a closed tab, a dropped connection -- does not cancel the run;
-  `POST /api/sessions/{id}/stop` is the cancellation door.
+  `POST /api/sessions/{id}/stop` is the cancellation door. A `sessionId` that is already owned by
+  another account answers 404 before anything is spent: the guest turn is charged only once the
+  request is known to be runnable, so a transcript left over from an expired sign-in cannot cost a
+  visitor a trial turn (ADR-0039).
 - `GET /api/sessions/{id}/events?after=N&legacy=1&turn=<turnId>`: replay a run from event `N` and
   then follow it live. This is how a reloaded page rejoins a turn it lost sight of; `legacy=1`
   selects the envelope the chat page renders (native event names otherwise). When this process has

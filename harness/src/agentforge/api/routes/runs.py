@@ -37,9 +37,6 @@ def build_router(d: AppDeps) -> APIRouter:
         if not request.input.strip() or request.sessionId == "default":
             raise HTTPException(422, "Use nonempty input and a unique session ID.")
         session_files.session_identity(request.sessionId)
-        # Resuming a run does not buy a new turn: it continues the one already paid for.
-        if not request.resume:
-            await bill_guest_turn()
         # The browser supplies sessionId, so an id that already exists has to be
         # proven to be ours before the run may continue it.
         row = await store.db.sessions.find_one({"id": request.sessionId}, {"_id": 0})
@@ -58,6 +55,12 @@ def build_router(d: AppDeps) -> APIRouter:
         if not definition:
             raise HTTPException(404, "Agent not found.")
         agent = AgentDefinition.model_validate(definition)
+        # Charged here rather than at the top: a conversation that belongs to
+        # another account answers 404, and billing before that check spent a
+        # visitor's trial turn on a request that never ran. Resuming a run does
+        # not buy a new turn either -- it continues the one already paid for.
+        if not request.resume:
+            await bill_guest_turn()
         if not request.agentIds:
             agent.model = ModelRef(model_id=request.model)
             agent.sandbox_policy = SandboxPolicy() if request.sandbox else None

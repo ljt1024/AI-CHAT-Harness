@@ -10,7 +10,7 @@ import ArrowDownIcon from '@/shared/assets/arrowDown.svg?react';
 import { useChat, useChatDispatch } from '@/app/providers/ChatContext';
 import { useAuth } from '@/app/providers/AuthContext';
 import { useLanguage } from '@/app/providers/LanguageContext';
-import { newChat, storageMessages, ensureAgentTurnId, removeLastAssistantMessage, rememberPendingTurn, readPendingTurn, forgetPendingTurn, Message, PendingTurn, getSelectId, getMessageByCovId } from '@/shared/utils/localMessages'
+import { newChat, storageMessages, ensureAgentTurnId, removeLastAssistantMessage, rememberPendingTurn, readPendingTurn, forgetPendingTurn, rememberConversationOwner, readConversationOwner, Message, PendingTurn, getSelectId, getMessageByCovId } from '@/shared/utils/localMessages'
 import { MODEL_STORAGE_KEY, AGENT_STORAGE_KEY, SHOW_SANDBOX_AND_SKILLS_UI } from './constants';
 import { SSEData } from './types';
 import { useChatModels } from './hooks/useChatModels';
@@ -18,6 +18,7 @@ import { UPLOAD_ACCEPT, useSessionFiles } from './hooks/useFileUpload';
 import { useStickToBottom, SCROLL_BTN_DISTANCE } from './hooks/useStickToBottom';
 import { usePreviewResize } from './hooks/usePreviewResize';
 import { streamAgents, resumeAgentStream, stopSession, fetchSessionContext } from '@/features/agents/api';
+import { ApiError } from '@/infrastructure/api';
 import { ApprovalCard, type Approval } from '@/features/agents/components/ApprovalCard';
 import type { MessageApproval } from '@/shared/utils/localMessages';
 import { CapabilitiesPanel, type CapabilitySelection } from '@/features/agents/components/CapabilitiesPanel';
@@ -120,7 +121,7 @@ const ChatAI: React.FC = () => {
   const streamPendingMessageRef = useRef<Message | null>(null)
   const { t } = useLanguage()
   const { panelsRef, splitterProps } = usePreviewResize(t('preview.resize'));
-  const { user, status, guest, signOut, askToSignIn, spendTurn } = useAuth()
+  const { user, status, guest, signOut, askToSignIn, spendTurn, refresh } = useAuth()
   const { messages } = useChat()
   const activeSessionId = getSelectId();
   // The runtime measures the live transcript; keep it per session so switching
@@ -193,6 +194,17 @@ const ChatAI: React.FC = () => {
     if (!selectId) return null
     return getMessageByCovId(selectId).curMessage
   }, [messages, isNewConversation])
+  // A conversation remembers the account whose turns it holds (see
+  // `rememberConversationOwner`). When that account is not the one looking at the
+  // page the transcript is a dead end -- but only on the door that checks it.
+  // `id: null` means "an account, name unknown", the state a 404 leaves behind
+  // when the page never learned which one.
+  const conversationOwner = useMemo(
+    () => (activeSessionId ? readConversationOwner(activeSessionId) : null),
+    [activeSessionId, messages.length, user?.id],
+  )
+  const accountMissing = Boolean(conversationOwner
+    && (!user || (conversationOwner.id && conversationOwner.id !== user.id)))
   const {
     models,
     isModelsLoading,
@@ -212,6 +224,12 @@ const ChatAI: React.FC = () => {
     defaultDescription: t('chat.defaultDescription')
   })
   const isImageModel = selectedModel?.supportsImageGeneration === true;
+  // Only the agent door looks the session up in the database; a plain completion
+  // keys its stream by the id and has no row to own, so a guest may keep using a
+  // plain conversation it inherited. Asking for the account there would refuse
+  // something that works.
+  const agentDoor = isImageModel || (isAgentMode && selectedModel?.supportsTools !== false)
+  const needsAccount = accountMissing && agentDoor
   const { agents: availableAgents } = useAgents();
   // What the `/` menu may offer: the shared built-ins plus whatever this account
   // installed. Guests cannot load a skill (it needs a sandbox and an account), so
@@ -575,7 +593,10 @@ const ChatAI: React.FC = () => {
       // an answered one.
       startedTurnRef.current = true
       const plainSessionId = getSelectId()
-      if (plainSessionId) rememberPendingTurn(plainSessionId)
+      if (plainSessionId) {
+        rememberPendingTurn(plainSessionId)
+        if (user) rememberConversationOwner(plainSessionId, { id: user.id, name: user.displayName || user.username })
+      }
       const response = await fetch(chatApiUrl, {
         signal: requestController.signal,
         method: 'POST',
@@ -807,6 +828,11 @@ const ChatAI: React.FC = () => {
     setApprovals([]);
     const sessionId = getSelectId()
     if (!sessionId) return
+    // A turn is run under an account, but the transcript that holds it is the
+    // browser's and outlives the session. Write the account down while it is
+    // still known: the page that comes back after a silent sign-out cannot read
+    // it off the transcript, and the server answers `Session not found.` instead.
+    if (user) rememberConversationOwner(sessionId, { id: user.id, name: user.displayName || user.username })
     localStorage.setItem(`chat.sandbox.${sessionId}`, String(sandbox));
     localStorage.setItem(`chat.capabilities.${sessionId}`, JSON.stringify(capabilities));
     localStorage.setItem(`chat.agent.${sessionId}`, selectedAgentId);
@@ -845,9 +871,29 @@ const ChatAI: React.FC = () => {
       // run it is supposed to rejoin.
       if (leavingRef.current) return
       const stopped = requestController.signal.aborted
+      // The server does not have this conversation for the caller: the transcript
+      // outlived the session that created it, so it is on screen while the server
+      // refuses to continue it. "Session not found." is the server's sentence for
+      // that, and it reads like a bug; the reader needs the way out instead.
+      const lostSession = error instanceof ApiError && error.status === 404
       assistant.agentStatus = stopped ? 'cancelled' : 'failed'
       assistant.isError = !stopped
-      assistant.content += `\n\n${stopped ? t('agent.stopped') : error instanceof Error ? error.message : t('error.agent')}`
+      assistant.content += `\n\n${stopped ? t('agent.stopped')
+        : lostSession ? t('chat.sessionLost')
+        : error instanceof Error ? error.message : t('error.agent')}`
+      if (lostSession && !user) {
+        // Remember it without naming an account this page never knew, so the next
+        // load asks before spending another turn on a request that cannot run.
+        rememberConversationOwner(sessionId, { id: null })
+        // The budget was spent optimistically before the request went out; the
+        // server refused it before charging, so the number on screen is now wrong.
+        void refresh()
+        askToSignIn('expired')
+      }
+      // A refused run has no answer coming: without this, the next page sees a
+      // failed tail, asks the server to rejoin, and the bus hands back the
+      // session's *previous* run -- an old answer printed under the new question.
+      if (lostSession) assistant.resumeFailed = true
       assistant.agentSteps = assistant.agentSteps?.map((step) => step.status === 'running' ? { ...step, status: stopped ? 'cancelled' : 'failed' } : step)
     } finally {
       const finishDraft = (file: AgentArtifact): AgentArtifact => file.draft && ['generating', 'saving'].includes(file.draft.status)
@@ -995,7 +1041,10 @@ const ChatAI: React.FC = () => {
   const resumeCheckedRef = useRef('');
   useEffect(() => {
     if (!activeSessionId || isLoading || !messages.length || startedTurnRef.current
-      || resumeCheckedRef.current === activeSessionId) return
+      // The event log is owner-scoped on both doors: asking as somebody else only
+      // earns a 404, and the page would then write "could not be rejoined" over a
+      // run it was never allowed to see.
+      || accountMissing || resumeCheckedRef.current === activeSessionId) return
     const last = messages[messages.length - 1]
     // A bubble that already says "this turn could not be rejoined" is an answer
     // about the past, not a reason to ask again on every load.
@@ -1005,11 +1054,19 @@ const ChatAI: React.FC = () => {
     if (!pending && !unfinished) return
     resumeCheckedRef.current = activeSessionId
     void resumeMissedRun(activeSessionId, pending)
-  }, [activeSessionId, messages, isLoading])
+  }, [activeSessionId, messages, isLoading, accountMissing])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!inputText.trim() || isLoading || isUploadingFile) return;
+    // This conversation's turns belong to an account the page is not signed in
+    // as. Sending anyway spends a turn -- a guest's, if that is what it is -- to
+    // be told `Session not found.`, which is the server's sentence for a fact the
+    // page already knows. The draft is kept; the dialog is what is missing.
+    if (needsAccount) {
+      askToSignIn('expired');
+      return;
+    }
     // The wall sits here, not at the front door: by now the visitor has seen the
     // product, so an account is the thing that buys them the next turn. Nothing
     // is cleared on the way out -- the draft survives the dialog.
@@ -1067,6 +1124,12 @@ const ChatAI: React.FC = () => {
 
   const handleRetryLastAnswer = async () => {
     if (isLoading || messages.length < 2) return
+    // Same reason as a new message: a retry is a turn, and this conversation
+    // cannot buy one until the account that owns it is back.
+    if (needsAccount) {
+      askToSignIn('expired')
+      return
+    }
     const lastMessage = messages[messages.length - 1]
     const lastUserMessage = messages[messages.length - 2]
 
@@ -1231,6 +1294,18 @@ const ChatAI: React.FC = () => {
               {
                 isShowShare && <Share targetElement={shareTargetElement} setIsShowShare={setIsShowShare}/>
               }
+
+              {/* The transcript is not the account's: say it once, above the box,
+                  instead of letting the next attempt answer “Session not found.” */}
+              {!isWelcomeConversation && needsAccount && (
+                <div className="session-banner" role="status">
+                  <span>{user && conversationOwner?.id
+                    ? t('chat.sessionOtherAccount', { name: conversationOwner.name || conversationOwner.id })
+                    : t('chat.sessionSignedOut')}</span>
+                  <button type="button" className="session-banner-action"
+                    onClick={() => askToSignIn('expired')}>{t('auth.signInAction')}</button>
+                </div>
+              )}
 
               {!isWelcomeConversation && (
                 <div className="chat-composer" ref={composerRef}>
