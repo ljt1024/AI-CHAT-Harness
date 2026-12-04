@@ -62,3 +62,39 @@ saying more would confirm existence to someone guessing.
   page deletes conversations.
 - A signed-in reader is not asked for anything. The line only appears when the account on the
   record and the account on the cookie are different — including "one account versus none".
+
+## Revision — a visitor is not asked for an account (2026-12-04)
+
+Reported as: **访客那边还有两轮对话，但是一对话提示登录** — the sidebar said two trial turns
+were left, and the first send opened the sign-in dialog anyway.
+
+Point 4 was wrong for visitors. On a browser that had been signed in before, `localStorage`
+still lists that account's conversations; a visitor opened one, `POST /api/agents/run` answered
+404 (ownership, not absence), and the page called it an expired session. The visitor had trial
+turns, no account to go back to, and was told to sign in — a dialog for a problem they did not
+have. The refusal also charged nothing, so the counter never moved: the two turns stayed on
+screen, apparently unusable.
+
+Revised:
+
+1. **A visitor's turn moves, it does not stop.** The 404 branch of `requestAgentReply` no longer
+   opens the dialog for a guest. It writes `chat.owner.<session> = {id: null}` (so the old
+   transcript is known to be somebody else's), removes the question and its empty answer from
+   it — `dropLastTurn` — and sends the same turn into a new conversation via `newChat`. The
+   sidebar row of a conversation that is now empty is deleted. `forkedTurnRef` keeps one turn
+   from moving twice.
+2. **The banner stays, the block does not.** A guest still sees *这段对话属于另一个账号，这里
+   只能查看…* above the composer, because the transcript really is not theirs. What it no
+   longer claims is that signing in is required to keep typing: the next question simply
+   continues elsewhere.
+3. **A visitor's own conversation is written down as such.** Every turn records its owner,
+   `GUEST_OWNER` (`"guest"`) when nobody is signed in, not only the signed-in case. Without it,
+   the page could not tell "mine, started anonymously" from "an account's", and would have asked
+   the visitor to sign in to their own conversation after a reload. `accountMissing` treats
+   `"guest"` as never missing: the trial transcript is adopted by the account at sign-in.
+4. **Only a signed-in reader is stopped early.** `needsAccount` now requires an account: a reader
+   who can bring the right one back is refused before spending a turn, while a visitor is left to
+   the 404 branch, which costs nothing and moves the work.
+
+The server is untouched: the same 404, the same "charge only what can run" ordering. What changed
+is whose problem the page decides it is.
