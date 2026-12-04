@@ -198,6 +198,14 @@ export interface ConversationOwner {
     name?: string;
 }
 
+/**
+ * The owner of a conversation a visitor started. Such a transcript has no
+ * account behind it: the turns were paid for out of the trial budget, and the
+ * server files them under the visitor's cookie. It is written down so a page
+ * can tell a visitor's own conversation from one an account left behind.
+ */
+export const GUEST_OWNER = 'guest'
+
 const ownerKey = (sessionId: string) => `chat.owner.${sessionId}`
 
 export const rememberConversationOwner = (sessionId: string, owner: ConversationOwner): void => {
@@ -240,6 +248,25 @@ export const removeLastAssistantMessage = (): Message | null => {
     const removed = curMessage.pop() || null
     localStorage.setItem('messages', JSON.stringify(localMessages))
     return removed
+}
+
+/**
+ * Remove the question and the empty answer under it from a conversation.
+ *
+ * A turn the server refused otherwise stays on screen as a question nobody will
+ * ever answer. The page moves that work to a conversation that can run it, so
+ * the pair is taken out of the one it came from instead of being left behind as
+ * a dead end.
+ */
+export const dropLastTurn = (sessionId: string): void => {
+    if (!sessionId) return
+    const localMessages = getLoclMessages()
+    const index = localMessages.findIndex((item: Conversation) => item.covId === sessionId)
+    if (index < 0) return
+    const data = localMessages[index].data
+    if (data[data.length - 1]?.role === 'assistant') data.pop()
+    if (data[data.length - 1]?.role === 'user') data.pop()
+    localStorage.setItem('messages', JSON.stringify(localMessages))
 }
 
 // 获取会话列表或者导入后的会话格式化返回， 

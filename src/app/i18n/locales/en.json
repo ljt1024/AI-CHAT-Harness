@@ -233,6 +233,7 @@
   "chat.resumeLost": "This turn could not be rejoined: the server restarted, or the turn is past its replay window. Press retry to answer it again.",
   "chat.sessionSignedOut": "You are signed out. This conversation needs its account before it can continue.",
   "chat.sessionOtherAccount": "This conversation belongs to {name}. Sign in to that account to continue.",
+  "chat.sessionGuestNotice": "This conversation belongs to another account and is read-only here. Your next question continues in a new conversation.",
   "chat.sessionLost": "This conversation is not on the server under the current account (your sign-in may have expired). Sign in again to continue, or start a new conversation.",
   "chat.serverBusy": "⚠️ Server is busy, please try again later!",
   "chat.subtitle": "Your AI assistant for everyday work",
