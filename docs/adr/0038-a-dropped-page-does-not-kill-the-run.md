@@ -57,11 +57,11 @@ next page reads that record instead of the tail. The tail only decides shape --
 if it is a failure bubble, the replay replaces it once the server proves it has
 the turn; if it is a good answer for the same turn, the replay is skipped so the
 answer is not printed twice. Both doors keep the record: the agent run stores
-its `turnId`, the completion door stores just its timestamp, and both clear it
-when the turn ends in view or when `/events` answers 404, so an old conversation
-does not ask about a run nobody remembers. The record expires after 20 minutes
-(a run may live 900s), which keeps a tab abandoned yesterday from replaying an
-answer today.
+its `turnId`, and so does the completion door, and both clear it when the turn
+ends in view or when `/events` answers 404, so an old conversation does not ask
+about a run nobody remembers. The record expires after 20 minutes (a run may
+live 900s), which keeps a tab abandoned yesterday from replaying an answer
+today.
 
 **A dying page is not a failed turn.** The stream is aborted when the document
 goes away (`pagehide`), and the abort used to write "network error" into the
@@ -90,6 +90,22 @@ could not be rejoined and carries the retry button. "Nothing to replay" and
 "the rejoin failed" no longer look identical, which was the last version's
 worst property: silence read as a broken product.
 
+**A plain answer outlives the process too.** **Amended 2026-12-29.** The
+completion door still has no agent session row, so the transcript fallback
+above had nothing to read and a restart after a plain answer left only "could
+not be rejoined + retry". The request now names its turn (`turnId` beside
+`sessionId`), and a completed plain turn is written to `plain_turns` (owner
+scoped, keyed by that turn) before `done` is emitted. `/events` checks the
+agent session row first and then that row; the same rules apply — the turn must
+match, the row must be `completed` with a non-empty answer, and anything else
+is the same 404. Plain chat still has no `sessions` row, no trace and no agent
+history: `plain_turns` exists only so a reload can replay the answer it lost.
+Its rows disappear with the conversation when `DELETE /sessions/{id}` runs, and
+the front end now records the turn id in the pending-turn record for both
+doors, so the replay also replaces a stale bubble instead of stacking a second
+copy. A process that dies mid-answer commits nothing and keeps the honest
+"could not be rejoined" bubble.
+
 ## Consequences
 
 - Reloading mid-answer keeps the run, and coming back shows the text produced
@@ -107,17 +123,20 @@ worst property: silence read as a broken product.
   session row and no trace, so it still dies with the page.~~ **Amended
   2026-12-02**: the door now produces in a task of its own and publishes on the
   same bus (`begin_stream`), keyed by the `sessionId` the browser already sends.
-  It keeps no session row and no turn — the completion is still not a run — but
-  a reloaded page can ask `/events?after=0&legacy=1` for the delta frames it
-  missed, and `after`/`legacy`/404 behave exactly as they do for a run. The live
+  It keeps no session row — the completion is still not a run — but a reloaded
+  page can ask `/events?after=0&legacy=1` for the delta frames it missed, and
+  `after`/`legacy`/404 behave exactly as they do for a run. A completed answer
+  is now also committed to `plain_turns` by its turn (amendment 2026-12-29), so
+  the same replay works after a restart. The live
   response is that bus translated back into the OpenAI chunk shape, so both
   renderers stay one-per-path instead of one-per-door. The bus entry occupies the
   same `finished_runs` ring, so a busy plain-chat account can push an agent run's
   replay out sooner; 16 entries is the budget either way.
 - One process still owns the live bus. After a restart a *completed* turn is
-  served from its committed transcript (see the amendment above); a turn that
-  was still running when the process died is gone, answers 404, and the page
-  says so with a retry instead of leaving the question hanging.
+  served from its committed transcript (see the amendments above) — an agent
+  turn from `sessions.history`, a plain completion from `plain_turns`; a turn
+  that was still running when the process died is gone, answers 404, and the
+  page says so with a retry instead of leaving the question hanging.
 - The stop button now has to be the only cancellation path, so the UI must not
   treat "abort the fetch" as "stop the run" — `onStopSSE` already posts `/stop`
   first, and that ordering is now load-bearing rather than defensive.

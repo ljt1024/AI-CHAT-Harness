@@ -331,8 +331,10 @@ card a user cannot finish is worse than no card (ADR-0030).
   there is nothing to serve: the name does not match, the turn never completed, or no name was
   given -- deliberately, because replaying whichever reply happens to be stored would answer the new
   question with an old answer. The plain-chat door registers its stream on the same bus under the
-  browser's `sessionId`, so it rejoins the same way while the bus lives, but it keeps no session row
-  and no turn: after a restart there is nothing to rebuild, and the page says so.
+  browser's `sessionId`, so it rejoins the same way while the bus lives; a completed plain turn is
+  committed to `plain_turns` under the `turnId` the request named, so after a restart the same
+  `turn=` lookup rebuilds it without inventing an agent session row. A plain turn cut off before
+  completion has no committed row and still answers 404.
 - `POST /api/agents`: saved definitions also accept `skills` and `mcp_servers`.
 
 The deployment now requires sign-in for every `/api` request (see the auth section of the
