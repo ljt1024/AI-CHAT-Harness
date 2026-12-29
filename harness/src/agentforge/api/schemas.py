@@ -114,7 +114,10 @@ class CompletionRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=200)
     model: str = "deepseek-chat"
     stream: bool = True
-    # The browser's conversation id. This door keeps no session row, but a stream
-    # that outlives its tab still needs a name the rejoin can ask for, so the id
-    # travels with the request and keys the in-memory bus.
+    # The browser's conversation id. The completion door keeps no agent session,
+    # but a stream that outlives its tab still needs a name the rejoin can ask
+    # for, so the id travels with the request and keys the in-memory bus.
     sessionId: str = Field(default="", pattern=r"^[a-zA-Z0-9_-]{0,128}$")
+    # Names the answer this request is producing, so a page that returns after a
+    # restart can ask for that turn and not be handed an older reply.
+    turnId: str = Field(default_factory=new_id, pattern=r"^[a-zA-Z0-9_-]{1,128}$")

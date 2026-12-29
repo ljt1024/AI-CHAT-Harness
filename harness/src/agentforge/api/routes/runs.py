@@ -12,7 +12,8 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from agentforge.api.deps import AppDeps
-from agentforge.api.events import committed_events, event_frames, legacy_result, replay_frames
+from agentforge.api.events import (committed_events, committed_plain_events, event_frames,
+                                   legacy_result, replay_frames)
 from agentforge.api.schemas import ApprovalRequest, LegacyRequest, SessionRequest
 from agentforge.models import AgentDefinition, ModelRef, SandboxPolicy, new_id
 from agentforge import session_files
@@ -137,6 +138,11 @@ def build_router(d: AppDeps) -> APIRouter:
             # question with an old answer.
             session = await store.get("sessions", session_id, owner=uid)
             events = committed_events(session, turn)
+            if events is None and turn:
+                # The plain completion door has no session row; its answer is
+                # committed to `plain_turns` under the turn it names.
+                plain = await store.get("plain_turns", turn, owner=uid)
+                events = committed_plain_events(plain, session_id, turn)
             if events is None:
                 raise HTTPException(404, "Session events are unavailable in this process.")
             return StreamingResponse(replay_frames(events, legacy=legacy, after=after),
@@ -218,6 +224,7 @@ def build_router(d: AppDeps) -> APIRouter:
         # Uploaded blobs are the reader's data, so they go with the conversation
         # rather than lingering in a store nothing lists any more.
         await store.db.session_files.delete_many({"sessionId": session_id, **store.scope()})
+        await store.db.plain_turns.delete_many({"sessionId": session_id, **store.scope()})
         await asyncio.to_thread(file_store.discard, session_id)
         result = await store.db.sessions.delete_one({"id": session_id, **store.scope()})
         if result.deleted_count == 0:

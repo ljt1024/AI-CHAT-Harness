@@ -74,6 +74,34 @@ def committed_events(session, turn):
     ]
 
 
+def committed_plain_events(turn_row, session_id, turn):
+    """The frames a finished plain-completion turn would have produced, or None.
+
+    Plain chat keeps no agent session row, so its finished answer is written to
+    `plain_turns` (keyed by turn) instead of `sessions.history`. That lets a page
+    that reloaded after a restart replay the answer through the same legacy
+    stream as an agent turn, without inventing an agent session for a chat-only
+    conversation.
+    """
+    if not turn_row or not turn or turn_row.get("status") != "completed":
+        return None
+    if turn_row.get("sessionId") != session_id or turn_row.get("turnId") != turn:
+        return None
+    answer = turn_row.get("answer") or ""
+    if not answer:
+        return None
+    cost = turn_row.get("cost") or {}
+    return [
+        {"type": "turn_started", "turnId": turn, "memoryMessages": 0},
+        {"type": "content", "text": answer},
+        {"type": "done", "result": {
+            "trace_id": turn, "session_id": session_id, "output": answer,
+            "cost": {"usd": 0.0, "tokens_in": cost.get("tokens_in", 0),
+                     "tokens_out": cost.get("tokens_out", 0)},
+            "stop_reason": "completed", "artifacts": []}},
+    ]
+
+
 def replay_frames(events, legacy=False, after=0):
     """Number a rebuilt log like a live one, so `after` keeps meaning a cursor."""
     for index, event in enumerate(events[after:], start=after + 1):

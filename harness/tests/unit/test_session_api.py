@@ -373,6 +373,54 @@ async def test_a_plain_completion_outlives_the_tab_that_started_it(tmp_path):
             assert '"type": "done"' in replayed
 
 
+async def test_a_plain_completion_is_replayed_after_a_restart(tmp_path):
+    """A finished plain answer survives a restart, looked up by the turn the page names.
+
+    Plain chat has no agent session row, so the answer used to live only in the
+    process that produced it. It is now committed to `plain_turns` under its
+    turn id; the page that reloads after a restart asks for that turn and gets
+    the same legacy frames, while an unnamed or mismatched turn still answers 404.
+    """
+    gateway = ModelGateway()
+    gateway.register("deepseek", Answer())
+    store = make_store()
+    app = create_app(Settings(_env_file=None, admin_password=TEST_PASSWORD,
+                              agentforge_workspace=tmp_path, sandbox_warm_size=0),
+                     store, gateway)
+    async with app.router.lifespan_context(app):
+        async with AuthedClient(transport=httpx.ASGITransport(app=app),
+                                base_url="http://test") as client:
+            response = await client.post("/api/chat/completions", json={
+                "messages": [{"role": "user", "content": "hi"}],
+                "sessionId": "plain-restart", "turnId": "plain-turn-1"})
+            assert response.status_code == 200
+            assert "hello" in response.text
+            assert await wait_until(lambda: "plain-restart" not in app.state.runs)
+
+            saved = await store.get("plain_turns", "plain-turn-1", owner=client.user_id)
+            assert saved and saved["status"] == "completed" and saved["sessionId"] == "plain-restart"
+
+            # What a restart leaves behind: the committed row, no in-memory bus.
+            app.state.finished_runs.clear()
+            replayed = await client.get(
+                "/api/sessions/plain-restart/events?after=0&legacy=1&turn=plain-turn-1")
+            assert replayed.status_code == 200
+            assert '"type": "start"' in replayed.text
+            assert '"type": "delta"' in replayed.text
+            assert "hello" in replayed.text
+            assert '"type": "done"' in replayed.text
+            assert '"turnId": "plain-turn-1"' in replayed.text
+            # The cursor still means a cursor: the answer frame is id 2.
+            tail = await client.get(
+                "/api/sessions/plain-restart/events?after=1&legacy=1&turn=plain-turn-1")
+            assert tail.text.splitlines()[0] == "id: 2"
+            # Naming another turn, or none, must not be answered with this one.
+            assert (await client.get(
+                "/api/sessions/plain-restart/events?after=0&legacy=1&turn=other")).status_code == 404
+            assert (await client.get(
+                "/api/sessions/plain-restart/events?after=0&legacy=1")).status_code == 404
+
+
 async def test_using_a_session_pushes_its_expiry_back(tmp_path):
     """A reader who comes back must not be a stranger (ADR-0039).
 

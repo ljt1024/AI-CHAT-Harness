@@ -10,7 +10,7 @@ from agentforge.models import new_id
 # users can install the same skill content or register a server with the same
 # name without overwriting each other.
 OWNED_COLLECTIONS = ("agents", "sessions", "traces", "turns", "tool_calls", "checkpoints",
-                     "artifacts", "skills", "mcp_servers")
+                     "artifacts", "skills", "mcp_servers", "plain_turns")
 
 
 class MongoDBStore:

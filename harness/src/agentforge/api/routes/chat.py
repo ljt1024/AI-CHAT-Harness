@@ -13,6 +13,7 @@ into the OpenAI chunk shape this door has always spoken.
 """
 import asyncio
 import json
+import logging
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -24,6 +25,8 @@ from agentforge.gateway.base import ModelOutputError
 from agentforge.gateway.deepseek import DeepSeekAdapter
 from agentforge.models import ModelRef, new_id
 from agentforge.prompts import with_response_language
+
+logger = logging.getLogger(__name__)
 
 
 def _result(session_id, text, usage, stop_reason):
@@ -53,6 +56,7 @@ def build_router(d: AppDeps) -> APIRouter:
         # A caller that never reloads (a smoke test) still needs a bus to stream
         # through, and it may not have a conversation id to offer.
         session_id = request.sessionId or new_id()
+        turn_id = request.turnId
 
         async def produce(bus):
             text, usage = "", None
@@ -87,6 +91,20 @@ def build_router(d: AppDeps) -> APIRouter:
             except httpx.TransportError:
                 await bus.emit({"type": "error", "message": "Model connection interrupted. Please retry."})
                 return
+            # Commit before `done` goes out: a page that reloads after a restart
+            # asks for this turn by name and must find the answer already here.
+            if request.sessionId:
+                try:
+                    await d.store.put("plain_turns", {
+                        "id": turn_id, "sessionId": session_id, "turnId": turn_id,
+                        "status": "completed", "answer": text,
+                        "cost": {"tokens_in": getattr(usage, "tokens_in", 0),
+                                 "tokens_out": getattr(usage, "tokens_out", 0)}})
+                except Exception:
+                    # Losing the replay record must not also lose the answer the
+                    # reader is waiting for; the live stream still delivers it.
+                    logger.warning("plain turn was not persisted session=%s turn=%s",
+                                   session_id, turn_id, exc_info=True)
             await bus.emit({"type": "done", "result": _result(session_id, text, usage, "completed")})
 
         bus, _ = d.begin_stream(session_id, produce)

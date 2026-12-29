@@ -1,4 +1,5 @@
 import { languageHeaders } from '@/app/i18n';
+import { v4 as uuidv4 } from 'uuid';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import ChatHeaderOperate from '@/shared/components/ChatHeaderOperate';
 import MessageItem from '@/shared/components/MessageItem';
@@ -522,7 +523,12 @@ const ChatAI: React.FC = () => {
     appendUserMessage: boolean,
     historyMessages: Message[]
   ) => {
+    // Named before the request goes out: the server commits the finished answer
+    // under this turn, so a page that comes back after a restart can ask for it
+    // by name instead of guessing from the transcript tail.
+    const turnId = uuidv4()
     let assistantMessage = getLoadingMessage()
+    assistantMessage.agentTurnId = turnId
     const currentConversationModel = {
       id: selectedModelId,
       name: selectedModelName
@@ -575,9 +581,11 @@ const ChatAI: React.FC = () => {
       const requestBody: Record<string, any> = {
         messages: requestMessages,
         "model": selectedModelId,
-        // The completion door keys its in-memory stream by this, so the page that
-        // comes back from a reload can ask for the answer it lost.
+        // The completion door keys its in-memory stream and its committed turn
+        // by these, so the page that comes back from a reload can ask for the
+        // answer it lost.
         "sessionId": getSelectId(),
+        "turnId": turnId,
         "thinking": isThinkingEnabled,
         "frequency_penalty": 0,
         "presence_penalty": 0,
@@ -606,7 +614,7 @@ const ChatAI: React.FC = () => {
       startedTurnRef.current = true
       const plainSessionId = getSelectId()
       if (plainSessionId) {
-        rememberPendingTurn(plainSessionId)
+        rememberPendingTurn(plainSessionId, turnId)
         rememberConversationOwner(plainSessionId, user
           ? { id: user.id, name: user.displayName || user.username }
           : { id: GUEST_OWNER })
