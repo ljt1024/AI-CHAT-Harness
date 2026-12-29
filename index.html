@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/bot.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Literal, not `APP_NAME`: this file is parsed before any module runs. Keep it
+         in step with src/shared/config/brand.ts. -->
+    <title>AgentForge</title>
+    <!-- Runs before the stylesheet and the module bundle so a first visit paints
+         dark immediately instead of flashing white. Mirrors DEFAULT_THEME and
+         getPreferredTheme() in src/app/providers/ThemeContext.tsx: stored choice
+         wins, otherwise dark. Keep the three in step. -->
+    <script>
+      (function () {
+        var stored = null;
+        try {
+          stored = window.localStorage.getItem('theme');
+        } catch (error) {
+          /* private mode: fall through to the default */
+        }
+        var theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+        var root = document.documentElement;
+        root.setAttribute('data-theme', theme);
+        root.style.colorScheme = theme;
+      })();
+    </script>
+    <style>
+      /* Pre-paint canvas. The stylesheet is render-blocking, but on a slow link
+         the empty canvas is on screen before it lands and the browser default is
+         white — a visible white-to-dark jump. `Canvas` is a system colour that
+         follows the color-scheme set above, so no theme colour is duplicated
+         here; index.css takes over with --bg-color as soon as it loads. */
+      html {
+        background-color: Canvas;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
